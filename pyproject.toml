@@ -47,7 +47,12 @@ dev = ["argus-darkroom[server,cli]", "argus-curator>=0.24,<0.25", "pytest>=8.0",
 argus-darkroom = "argus_darkroom.cli:app"
 
 [project.urls]
+Homepage = "https://dragonhound.dev/packages/darkroom/"
+Documentation = "https://docs.dragonhound.dev/packages/darkroom/"
+Demo = "https://safelight.dragonhound.dev/"
 Repository = "https://github.com/smk762/argus-darkroom"
+Issues = "https://github.com/smk762/argus-darkroom/issues"
+Changelog = "https://github.com/smk762/argus-darkroom/blob/dev/CHANGELOG.md"
 
 [tool.hatch.version]
 source = "vcs"
