@@ -636,6 +636,25 @@ def test_the_archive_holds_every_record_and_only_the_stored_images(rig) -> None:
     assert zf.testzip() is None
 
 
+def test_an_image_removed_while_the_archive_streams_is_left_out_not_a_broken_zip(rig, monkeypatch) -> None:
+    c = client(rig)
+    record = generate(c)
+    image = rig.out / f"{record['id']}.png"
+    real_write = zipfile.ZipFile.write
+
+    def write_after_a_removal(self, filename, *args, **kwargs):
+        if filename == image:  # a DELETE /record lands between the archive's is_file() check and its read
+            image.unlink()
+        return real_write(self, filename, *args, **kwargs)
+
+    monkeypatch.setattr(zipfile.ZipFile, "write", write_after_a_removal)
+    r = c.get("/archive")
+    assert r.status_code == 200
+    zf = zipfile.ZipFile(io.BytesIO(r.content))
+    assert zf.namelist() == [f"records/{record['id']}.json"]
+    assert zf.testzip() is None
+
+
 def test_the_archive_is_always_available_and_read_only(rig) -> None:
     c = client(rig)  # no devmode
     assert c.get("/archive").status_code == 200

@@ -334,13 +334,18 @@ def _serve_records(app: FastAPI, store: RecordStore, record_lock: threading.Lock
                         continue
                     zf.write(path, f"records/{path.name}")
                     yield sink.take()
+                    # No lock is held here, so a user removing an image (or its depth map) can win the race
+                    # between the check and the read: a file that has gone by then is left out, never a broken zip.
+                    # ZipFile.write opens the source before it writes a header, so a miss leaves nothing behind.
                     image_path = store.root / f"{path.stem}.png"
                     if image_path.is_file():
-                        zf.write(image_path, f"images/{image_path.name}")
+                        with contextlib.suppress(FileNotFoundError):
+                            zf.write(image_path, f"images/{image_path.name}")
                         yield sink.take()
                     depth_path = store.root / f"{path.stem}{DEPTH_SUFFIX}"
                     if depth_path.is_file():
-                        zf.write(depth_path, f"depth/{path.stem}.png")
+                        with contextlib.suppress(FileNotFoundError):
+                            zf.write(depth_path, f"depth/{path.stem}.png")
                         yield sink.take()
             yield sink.take()
 
