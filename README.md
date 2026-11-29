@@ -9,9 +9,13 @@ Guarded image generation for the Argus suite. A prompt is checked before anythin
 twice, once on its own and once alongside the prompt that made it, and only then released or destroyed. A record is kept
 for every attempt.
 
+[![dragonhound.dev](https://img.shields.io/badge/dragonhound.dev-argus--darkroom-1d5f74)](https://dragonhound.dev/packages/darkroom/)
+[![Docs](https://img.shields.io/badge/docs-docs.dragonhound.dev-2a4a7a)](https://docs.dragonhound.dev/packages/darkroom/)
+[![Live demo](https://img.shields.io/badge/live_demo-safelight.dragonhound.dev-8f6210)](https://safelight.dragonhound.dev/)
+
 ComfyUI generates, Ollama optionally expands the prompt, SingGuard and NudeNet judge. Darkroom orchestrates them, decides
 and keeps the record. Its demo UI is `argus-safelight`. Part of the
-[Argus suite](https://github.com/smk762?tab=repositories&q=argus). The design is in [`spec.md`](spec.md).
+[Argus suite](https://dragonhound.dev/#suite). The design is in [`spec.md`](spec.md).
 
 ```
 safelight :3000 ──▶ argus-darkroom :8106 ──▶ ComfyUI :8188
