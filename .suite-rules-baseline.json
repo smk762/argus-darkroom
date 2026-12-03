@@ -4,5 +4,29 @@
   "ruff": "0.15.16",
   "semgrep": "1.180.0"
  },
- "entries": []
+ "rules": [
+  "agpl-import",
+  "blocking-in-async",
+  "cortex-copy",
+  "handler-scans-all",
+  "handrolled-health",
+  "missing-timeout",
+  "model-call-bypass",
+  "peer-url-fallback",
+  "predictable-tmp",
+  "request-path-to-fs",
+  "request-url-outbound",
+  "service-peer-label",
+  "sibling-checkout-read",
+  "silent-except",
+  "token-compare"
+ ],
+ "entries": [
+  {
+   "rule": "model-call-bypass",
+   "path": "src/argus_darkroom/expansion.py",
+   "text": "url, data=json.dumps(body).encode(), headers={\"Content-Type\": \"application/json\"}, method=\"POST\"",
+   "count": 1
+  }
+ ]
 }
