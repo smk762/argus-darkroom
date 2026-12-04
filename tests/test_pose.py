@@ -381,6 +381,7 @@ def test_a_drawing_that_is_a_photograph_never_reaches_comfyui(rig) -> None:
         (skeleton_png((32, 64)), "is 32x64 but the generation is 64x64"),
         (skeleton_png(CANVAS, dots=0), "is blank"),
         (b"not a png", "cannot be decoded as a PNG"),
+        (b"", "cannot be decoded as a PNG"),  # empty, and falsy: the fake must still send it
         (picture(CANVAS, "JPEG"), "cannot be decoded as a PNG"),
     ],
 )
@@ -408,6 +409,8 @@ def test_an_unreachable_puppet_fails_the_run_without_naming_its_url(rig) -> None
     "answer",
     [
         ["not", "an", "object"],
+        {},  # empty, and falsy: the fake must still send it
+        [],
         {"width": 40, "height": 56, "people": [{"keypoints": [[1, 2, 0.5]] * 17}]},  # not 133 points
         {"width": 40, "height": 56, "people": [{"keypoints": [[1, 2, "NaN"]] * 133}]},
         {"width": 40, "height": 56, "layout": "coco-17", "people": [fake_person()]},
@@ -721,8 +724,9 @@ def test_a_check_that_cannot_run_is_noted_and_the_image_is_released_anyway(rig, 
     assert got.adheres is None and reason in got.error and got.target_people == 1 and "detail" not in got.error
 
 
-def test_an_answer_that_is_not_an_adherence_is_noted(rig) -> None:
-    rig.puppet.adherence_answer = {"adheres": "perhaps"}
+@pytest.mark.parametrize("answer", [{"adheres": "perhaps"}, {}, []])
+def test_an_answer_that_is_not_an_adherence_is_noted(rig, answer) -> None:
+    rig.puppet.adherence_answer = answer
     record = rig.generate(rig.engine(), pose=keypoints_pose())
     assert record.outcome == "passed" and record.pose_adherence.adheres is None
     assert "not a pose adherence" in record.pose_adherence.error and "perhaps" not in record.pose_adherence.error

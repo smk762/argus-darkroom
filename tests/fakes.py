@@ -441,26 +441,30 @@ class FakePuppet:
                         self._send(fake.pose_status, b'{"detail": "no"}')
                         return
                     width, height = fake.frame or Image.open(io.BytesIO(body)).size
-                    answer = fake.pose_answer or {
-                        "puppet_version": "1.3",
-                        "image": "pose.png",
-                        "image_sha256": "c" * 64,
-                        "width": width,
-                        "height": height,
-                        "layout": "coco_wholebody_133",
-                        "people": (people := fake.people_of(body) if fake.people_of else fake.people),
-                        "primary": next((i for i, p in enumerate(people) if p.get("primary")), None),
-                        "estimator": {
-                            "name": "topdown",
+                    answer = (
+                        fake.pose_answer
+                        if fake.pose_answer is not None
+                        else {
+                            "puppet_version": "1.3",
+                            "image": "pose.png",
+                            "image_sha256": "c" * 64,
+                            "width": width,
+                            "height": height,
                             "layout": "coco_wholebody_133",
-                            "detector": fake.DETECTOR,
-                            "pose": fake.POSE,
-                            "provider": "CPUExecutionProvider",
-                            "package_version": "0.4.0",
-                            "det_threshold": 0.5,
-                            "nms_iou": 0.45,
-                        },
-                    }
+                            "people": (people := fake.people_of(body) if fake.people_of else fake.people),
+                            "primary": next((i for i, p in enumerate(people) if p.get("primary")), None),
+                            "estimator": {
+                                "name": "topdown",
+                                "layout": "coco_wholebody_133",
+                                "detector": fake.DETECTOR,
+                                "pose": fake.POSE,
+                                "provider": "CPUExecutionProvider",
+                                "package_version": "0.4.0",
+                                "det_threshold": 0.5,
+                                "nms_iou": 0.45,
+                            },
+                        }
+                    )
                     self._send(200, json.dumps(answer).encode())
                 elif path == "/render":
                     request = json.loads(body)
@@ -469,7 +473,11 @@ class FakePuppet:
                         self._send(fake.render_status, b'{"detail": "no"}')
                         return
                     options = request["options"]
-                    drawing = fake.drawing or skeleton_png((options["width"], options["height"]))
+                    drawing = (
+                        fake.drawing
+                        if fake.drawing is not None
+                        else skeleton_png((options["width"], options["height"]))
+                    )
                     self._send(200, drawing, "image/png")
                 elif path == "/adherence":
                     request = json.loads(body)
@@ -478,7 +486,7 @@ class FakePuppet:
                         self._send(fake.adherence_status, b'{"detail": "no"}')
                         return
                     n = len(request["target"]["keypoints"])
-                    answer = fake.adherence_answer or {
+                    answer = fake.adherence_answer if fake.adherence_answer is not None else {
                         "puppet_version": "1.4",
                         "adheres": True,
                         "threshold": request.get("threshold", 0.25),
