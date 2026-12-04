@@ -156,9 +156,10 @@ class FakeFaces:
         faces: list[dict] | None = None,
         *,
         people: list[dict] | None = None,
-        people_check: str | None = None,
+        people_check: str | None = "ok",
         people_error: str | None = None,
         omit_people: bool = False,
+        omit_people_check: bool = False,
         health: dict | bytes | None = None,
         status: int = 200,
         health_status: int = 200,
@@ -168,6 +169,7 @@ class FakeFaces:
         self.people_check = people_check
         self.people_error = people_error
         self.omit_people = omit_people  # send people_check without a people list (a malformed curator answer)
+        self.omit_people_check = omit_people_check  # both omitted: a curator that never ran the body pass
         self.health = health if health is not None else {"status": "ok", "faces": True, "mivolo": True}
         self.status = status
         self.health_status = health_status
@@ -191,9 +193,9 @@ class FakeFaces:
                 fake.paths.append(self.path)
                 fake.posts.append(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
                 payload: dict = {"source": "mivolo", "faces": fake.faces}
-                if fake.people is not None or fake.people_check is not None:
-                    if not fake.omit_people:
-                        payload["people"] = fake.people or []
+                if not fake.omit_people:
+                    payload["people"] = fake.people if fake.people is not None else []
+                if not fake.omit_people_check:
                     payload["people_check"] = fake.people_check
                     payload["people_error"] = fake.people_error
                 data = json.dumps(payload).encode()
@@ -439,26 +441,30 @@ class FakePuppet:
                         self._send(fake.pose_status, b'{"detail": "no"}')
                         return
                     width, height = fake.frame or Image.open(io.BytesIO(body)).size
-                    answer = fake.pose_answer or {
-                        "puppet_version": "1.3",
-                        "image": "pose.png",
-                        "image_sha256": "c" * 64,
-                        "width": width,
-                        "height": height,
-                        "layout": "coco_wholebody_133",
-                        "people": (people := fake.people_of(body) if fake.people_of else fake.people),
-                        "primary": next((i for i, p in enumerate(people) if p.get("primary")), None),
-                        "estimator": {
-                            "name": "topdown",
+                    answer = (
+                        fake.pose_answer
+                        if fake.pose_answer is not None
+                        else {
+                            "puppet_version": "1.3",
+                            "image": "pose.png",
+                            "image_sha256": "c" * 64,
+                            "width": width,
+                            "height": height,
                             "layout": "coco_wholebody_133",
-                            "detector": fake.DETECTOR,
-                            "pose": fake.POSE,
-                            "provider": "CPUExecutionProvider",
-                            "package_version": "0.4.0",
-                            "det_threshold": 0.5,
-                            "nms_iou": 0.45,
-                        },
-                    }
+                            "people": (people := fake.people_of(body) if fake.people_of else fake.people),
+                            "primary": next((i for i, p in enumerate(people) if p.get("primary")), None),
+                            "estimator": {
+                                "name": "topdown",
+                                "layout": "coco_wholebody_133",
+                                "detector": fake.DETECTOR,
+                                "pose": fake.POSE,
+                                "provider": "CPUExecutionProvider",
+                                "package_version": "0.4.0",
+                                "det_threshold": 0.5,
+                                "nms_iou": 0.45,
+                            },
+                        }
+                    )
                     self._send(200, json.dumps(answer).encode())
                 elif path == "/render":
                     request = json.loads(body)
@@ -467,7 +473,11 @@ class FakePuppet:
                         self._send(fake.render_status, b'{"detail": "no"}')
                         return
                     options = request["options"]
-                    drawing = fake.drawing or skeleton_png((options["width"], options["height"]))
+                    drawing = (
+                        fake.drawing
+                        if fake.drawing is not None
+                        else skeleton_png((options["width"], options["height"]))
+                    )
                     self._send(200, drawing, "image/png")
                 elif path == "/adherence":
                     request = json.loads(body)
@@ -476,7 +486,7 @@ class FakePuppet:
                         self._send(fake.adherence_status, b'{"detail": "no"}')
                         return
                     n = len(request["target"]["keypoints"])
-                    answer = fake.adherence_answer or {
+                    answer = fake.adherence_answer if fake.adherence_answer is not None else {
                         "puppet_version": "1.4",
                         "adheres": True,
                         "threshold": request.get("threshold", 0.25),

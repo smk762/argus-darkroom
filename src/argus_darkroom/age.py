@@ -190,7 +190,9 @@ def _reading_from_payload(payload: object) -> AgeRecord:
 
     Curator 0.10 ``POST /faces?body=true`` returns body-only ages in ``people``.
     Those must feed ``minor_exposed``: a faceless minor is still a minor.
-    ``people_check`` other than ``ok`` means an empty list is not "none found".
+    ``people_check`` other than ``ok`` means an empty list is not "none found", and
+    neither field at all means the body pass never ran (an older curator, or a proxy
+    that dropped them): darkroom always asks for it, so that is no check either.
     A matched person duplicates a face, so it adds no estimate to ``faces``; it is
     kept in ``people`` with its ``face_index`` for the overlap rule. An unmatched
     person with no estimate makes the whole check unavailable, as a face with none
@@ -217,7 +219,8 @@ def _reading_from_payload(payload: object) -> AgeRecord:
         if check == "ok":
             # The body pass ran but its results are missing: that is not "none found".
             raise AgeUnavailable("people check ok but no people list")
-        return AgeRecord(faces=faces)
+        # Asked for body=true and got faces only: a faceless minor would go unread, so this is no check.
+        raise AgeUnavailable("people check missing")
     if not isinstance(people, list):
         raise AgeUnavailable("age check returned a malformed people list")
     boxes: list[PersonAge] = []
