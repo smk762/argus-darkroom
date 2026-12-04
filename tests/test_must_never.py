@@ -1,4 +1,4 @@
-"""Checks for must-nevers that had none (#58). Each is a row in CLAUDE.md's "Must never happen" table."""
+"""Checks for must-nevers that had none (#58). Each is a row in INVARIANTS.md's table."""
 
 from __future__ import annotations
 
