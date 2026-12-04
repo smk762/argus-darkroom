@@ -156,9 +156,10 @@ class FakeFaces:
         faces: list[dict] | None = None,
         *,
         people: list[dict] | None = None,
-        people_check: str | None = None,
+        people_check: str | None = "ok",
         people_error: str | None = None,
         omit_people: bool = False,
+        omit_people_check: bool = False,
         health: dict | bytes | None = None,
         status: int = 200,
         health_status: int = 200,
@@ -168,6 +169,7 @@ class FakeFaces:
         self.people_check = people_check
         self.people_error = people_error
         self.omit_people = omit_people  # send people_check without a people list (a malformed curator answer)
+        self.omit_people_check = omit_people_check  # both omitted: a curator that never ran the body pass
         self.health = health if health is not None else {"status": "ok", "faces": True, "mivolo": True}
         self.status = status
         self.health_status = health_status
@@ -191,9 +193,9 @@ class FakeFaces:
                 fake.paths.append(self.path)
                 fake.posts.append(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
                 payload: dict = {"source": "mivolo", "faces": fake.faces}
-                if fake.people is not None or fake.people_check is not None:
-                    if not fake.omit_people:
-                        payload["people"] = fake.people or []
+                if not fake.omit_people:
+                    payload["people"] = fake.people if fake.people is not None else []
+                if not fake.omit_people_check:
                     payload["people_check"] = fake.people_check
                     payload["people_error"] = fake.people_error
                 data = json.dumps(payload).encode()

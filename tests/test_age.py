@@ -195,11 +195,26 @@ def test_remote_status_server_error_is_unavailable_whatever_the_body() -> None:
 
 def test_a_people_list_without_an_ok_check_is_not_none_found() -> None:
     # An empty list with no ``people_check`` never vouched that the body pass ran: a faceless minor could be there.
-    with FakeFaces(people=[]) as fake, pytest.raises(AgeUnavailable, match="people check None"):
+    with (
+        FakeFaces(people=[], omit_people_check=True) as fake,
+        pytest.raises(AgeUnavailable, match="people check None"),
+    ):
         HttpAgeEstimator(fake.url).estimate(b"x")
-    # With no list at all, the record says only faces were read.
+    # An ok check over an empty list is "none found".
     with FakeFaces() as fake:
         assert HttpAgeEstimator(fake.url).read(b"x").people == []
+
+
+def test_an_answer_with_no_body_pass_is_unavailable_not_faces_only() -> None:
+    # darkroom asks for body=true. An answer with neither people nor people_check (an older curator, or a proxy
+    # that dropped them) never read a faceless person, so it cannot vouch that there is no minor.
+    with (
+        FakeFaces(
+            faces=[{"age_estimate_years": 34.2, "bbox": [1, 2, 3, 4]}], omit_people=True, omit_people_check=True
+        ) as fake,
+        pytest.raises(AgeUnavailable, match="people check missing"),
+    ):
+        HttpAgeEstimator(fake.url).read(b"x")
 
 
 def test_an_ok_people_check_without_a_people_list_is_unavailable() -> None:
