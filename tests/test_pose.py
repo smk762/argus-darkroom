@@ -1038,7 +1038,8 @@ def test_the_stream_reports_the_photos_scan_and_the_pose(rig) -> None:
 
 def test_the_stream_takes_keypoints_and_has_no_pose_scan(rig) -> None:
     events = stream_events(client(rig), {"pose": keypoints_pose()})
-    assert [k for k, _ in events][:3] == ["preflight", "pose", "queued"]
+    seen = [k for k, _ in events]
+    assert seen[:3] == ["preflight", "pose", "queued"] and "pose_scan" not in seen
     assert events[-1][1]["record"]["request"]["pose"]["source"] == "keypoints"
 
 
