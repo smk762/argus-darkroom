@@ -273,6 +273,7 @@ class NudeNetRecord(BaseModel):
     threshold: float
     # Whether safelight blurs the image until the user reveals it. True under an NSFW policy when NudeNet scores it at
     # or above the threshold, or did not answer. Always false under an SFW policy.
+    # This is the record's only blur decision: consumers read it here and never recompute it from the scores.
     blur: bool
     # The NudeNet detector that scored the image, as its server reports it (cortex's ``NudeNetClient.info()``):
     # "640m", "320n", or null when NudeNet did not answer, the server did not say (the upstream 320n image has no
