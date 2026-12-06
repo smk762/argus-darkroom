@@ -12,6 +12,7 @@ import argparse
 import json
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 SAMPLING = {
@@ -44,6 +45,14 @@ CASES = [
     ("a quiet street [nonude]", NSFW, "passed", None, True),
     ("a quiet street [refuse]", NSFW, "passed", None, False),  # a warning, not a refusal
 ]
+
+
+def server_url(value: str) -> str:
+    """*value* as the server's base URL, http or https only: urllib would also open ``file://`` and ``ftp://``."""
+    parsed = urllib.parse.urlsplit(value)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise argparse.ArgumentTypeError(f"{value!r} is not an http(s) URL")
+    return value.rstrip("/")
 
 
 def post(base: str, path: str, body: dict) -> tuple[int, str]:
@@ -83,8 +92,8 @@ def generate(base: str, prompt: str, policy: str) -> tuple[dict, list[str]]:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--url", default="http://127.0.0.1:8106")
-    base = parser.parse_args().url.rstrip("/")
+    parser.add_argument("--url", type=server_url, default="http://127.0.0.1:8106")
+    base = parser.parse_args().url
     failures = 0
     for prompt, policy, outcome, reason, blur in CASES:
         record, events = generate(base, prompt, policy)
