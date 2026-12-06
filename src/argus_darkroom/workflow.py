@@ -102,7 +102,11 @@ class WorkflowError(ValueError):
 
 
 def writes_to_disk(class_type: str) -> bool:
-    """Whether *class_type* is, or by its name looks like, a node that writes a file."""
+    """Whether *class_type* is, or by its name looks like, a node that writes a file.
+
+    :data:`SAVE_NODE` is not one, though its name says "save": ``SaveImageWebsocket`` streams the image back over
+    ComfyUI's websocket and writes nothing. Templates are the operator's files, never a request's.
+    """
     if class_type == SAVE_NODE:
         return False
     lowered = class_type.casefold()
