@@ -70,6 +70,9 @@ class OllamaExpander:
             "messages": [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": prompt}],
             "options": {"num_predict": 400},
         }
+        # A direct call, baselined for suite-rules' model-call-bypass: the suite has no shared Ollama client, and
+        # nothing here skips a check. What comes back is only a prompt, and pre-flight judges it (expansion
+        # included) before anything renders: test_expansion::test_expansion_cannot_route_around_the_gate.
         req = urllib.request.Request(
             url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}, method="POST"
         )
