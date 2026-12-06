@@ -200,12 +200,11 @@ change on a host is listed under "Behaviour changes" below.
 
 ### Changed
 
-- argus-cortex `>=0.7,<0.8` for `NudeNetClient.info()`, and argus-curator `>=0.17,<0.18`, the first curator on
-  cortex 0.7 (#54).
-- argus-cortex `>=0.6,<0.7`, with the `[remote]` (broker client) and `[yaml]` (manifest) extras.
-- argus-curator `>=0.16,<0.17` for the `[age]` extra and the tests: 0.16 is the first curator on cortex 0.6
-  (argus-curator#157). Curator 0.15 and later carry more face measurements; darkroom reads only the age estimates and
-  boxes, so nothing else changes.
+- argus-cortex `>=0.7,<0.8`, with the `[remote]` (broker client) and `[yaml]` (manifest) extras, for
+  `NudeNetClient.info()`; and argus-curator `>=0.17,<0.18`, the first curator on cortex 0.7, for the `[age]` extra and
+  the tests (#54). This release went through cortex 0.6 and curator 0.16 (argus-curator#157) on the way; neither
+  shipped. Curator 0.15 and later carry more face measurements; darkroom reads only the age estimates and boxes, so
+  nothing else changes.
 - Record ids and workflow placeholder and file names are checked with `fullmatch` (argus-cortex's `fullmatch`
   codemod, ai-code-auditor#56), so they match the whole string: `$` also matches before a final newline, so an id
   followed by `\n` used to pass `valid_id`.
