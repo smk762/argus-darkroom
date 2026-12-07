@@ -14,6 +14,11 @@ from argus_darkroom.age import (
 from argus_darkroom.config import ConfigError, Settings
 
 
+def test_http_estimator_refuses_a_non_http_scheme() -> None:
+    with pytest.raises(AgeUnavailable, match="non-http"):
+        HttpAgeEstimator("file:///tmp/faces").read(b"png")
+
+
 def test_http_estimator_posts_the_buffer_and_returns_faces() -> None:
     with FakeFaces(faces=[{"age_estimate_years": 34.2, "bbox": [1, 2, 3, 4]}]) as fake:
         faces = HttpAgeEstimator(fake.url).estimate(b"png-bytes")

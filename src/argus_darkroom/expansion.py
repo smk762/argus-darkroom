@@ -61,9 +61,12 @@ class OllamaExpander:
         """Expand *prompt*. *base_url* is the Ollama a GPU lease named; ``None`` is the configured one."""
         url = self.url
         if base_url:
-            if urllib.parse.urlsplit(base_url.strip()).scheme not in {"http", "https"}:
-                raise ExpansionError("the GPU broker named an Ollama URL that is not http(s)")
             url = base_url.strip().rstrip("/") + "/api/chat"
+        # Both the configured URL and a URL a GPU lease names are opened here.
+        if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
+            if base_url:
+                raise ExpansionError("the GPU broker named an Ollama URL that is not http(s)")
+            raise ExpansionError(f"refusing a non-http(s) URL: {url!r}")
         body = {
             "model": self.model,
             "stream": False,

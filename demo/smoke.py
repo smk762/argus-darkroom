@@ -55,12 +55,37 @@ def server_url(value: str) -> str:
     return value.rstrip("/")
 
 
+def _http_only_opener() -> urllib.request.OpenerDirector:
+    """Handlers for http and https alone. ``urlopen``'s default opener also opens ``file:``, ``ftp:`` and ``data:``.
+
+    UnknownHandler makes any other scheme raise instead of returning None, including a redirect that switches scheme.
+    """
+    opener = urllib.request.OpenerDirector()
+    for handler in (
+        urllib.request.UnknownHandler,
+        urllib.request.HTTPHandler,
+        urllib.request.HTTPSHandler,
+        urllib.request.HTTPDefaultErrorHandler,
+        urllib.request.HTTPRedirectHandler,
+        urllib.request.HTTPErrorProcessor,
+    ):
+        opener.add_handler(handler())
+    return opener
+
+
+HTTP_ONLY = _http_only_opener()
+
+
 def post(base: str, path: str, body: dict) -> tuple[int, str]:
+    url = base + path
+    # ``server_url`` checks ``--url``, and that is a different function. The request is built here.
+    if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
+        raise ValueError(f"refusing a non-http(s) URL: {url!r}")
     request = urllib.request.Request(
-        base + path, json.dumps(body).encode(), {"Content-Type": "application/json", "Origin": base}
+        url, json.dumps(body).encode(), {"Content-Type": "application/json", "Origin": base}
     )
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
+        with HTTP_ONLY.open(request, timeout=60) as response:
             return response.status, response.read().decode()
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read().decode()

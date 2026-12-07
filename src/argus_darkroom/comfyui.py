@@ -86,9 +86,11 @@ class ComfyUIClient:
 
     def _request(self, method: str, path: str, body: object | None = None) -> object:
         data = None if body is None else json.dumps(body).encode()
-        req = urllib.request.Request(
-            self.base_url + path, data=data, method=method, headers={"Content-Type": "application/json"}
-        )
+        url = self.base_url + path
+        # The constructor checks the base URL. This is the function that builds the request.
+        if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
+            raise GenerationError(f"refusing a non-http(s) URL: {url!r}")
+        req = urllib.request.Request(url, data=data, method=method, headers={"Content-Type": "application/json"})
         try:
             with _OPENER.open(req, timeout=self.http_timeout) as resp:
                 raw = resp.read()
