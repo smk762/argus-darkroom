@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import math
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -113,6 +114,8 @@ class HttpAgeEstimator:
         return self.read(data).faces
 
     def read(self, data: bytes) -> AgeRecord:
+        if urllib.parse.urlsplit(self.url).scheme not in ("http", "https"):
+            raise AgeUnavailable(f"refusing a non-http(s) URL: {self.url!r}")
         req = urllib.request.Request(
             self.url,
             data=data,

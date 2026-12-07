@@ -198,3 +198,10 @@ def test_the_websocket_url_is_derived_from_the_base_url() -> None:
     assert ComfyUIClient("https://host/comfy/").ws_url == "wss://host/comfy/ws"
     with pytest.raises(ValueError):
         ComfyUIClient("host:8188")
+
+
+def test_request_refuses_a_non_http_scheme() -> None:
+    client = ComfyUIClient("http://host:8188")
+    client.base_url = "file:///tmp"
+    with pytest.raises(GenerationError, match="non-http"):
+        client._request("GET", "/system_stats")

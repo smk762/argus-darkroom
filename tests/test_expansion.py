@@ -91,6 +91,13 @@ def test_an_expander_needs_a_url_and_a_model() -> None:
         OllamaExpander("http://x", " ")
 
 
+def test_expand_refuses_a_non_http_scheme() -> None:
+    with pytest.raises(ExpansionError, match="non-http"):
+        OllamaExpander("file:///tmp/ollama", "m").expand("a cat")
+    with pytest.raises(ExpansionError, match="GPU broker"):
+        OllamaExpander("http://127.0.0.1:11434", "m").expand("a cat", base_url="ftp://broker")
+
+
 # --- in the flow ---------------------------------------------------------------------------------------
 
 
