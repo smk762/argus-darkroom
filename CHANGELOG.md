@@ -70,6 +70,9 @@ change on a host is listed under "Behaviour changes" below.
 
 ### Behaviour changes
 
+- **The in-process age check needs the body pass** (the `[age]` extra). A curator result whose body pass never ran
+  (`people_check` unset: no body detector) is now no check, as it already was over HTTP: a faceless minor would go
+  unread. Such an image records its age as unavailable instead of "checked, no minor".
 - **The age check sends curator's service token** (argus-cortex 0.20, ADR-0012). Curator now refuses a write without
   its token, and `POST /faces?body=true` is one: with `ARGUS_CURATOR_API_TOKEN` set on curator, darkroom's age check
   answered 401 and every image went unchecked for age (`age.failed`). The post now carries
@@ -143,9 +146,10 @@ change on a host is listed under "Behaviour changes" below.
 - **`ARGUS_GPU_BROKER_URL` and `ARGUS_GPU_BROKER_TOKEN` are all the GPU broker needs** (argus-cortex 0.15,
   argus-cortex#204, argus-iris#47). The URL alone selects argus-iris; the tenant and kind defaults come from
   `gpu-tenant.yaml`, which the image ships at `/app/gpu-tenant.yaml`, where cortex looks for it.
-  `ARGUS_GPU_COORDINATOR`, `ARGUS_GPU_TENANT_MANIFEST` and `ARGUS_GPU_TENANT` are gone from compose and
-  `.env.example`; `.env.example` leaves the URL empty, so a copy of it gates nothing. An explicit
-  `ARGUS_GPU_COORDINATOR` still wins.
+  `ARGUS_GPU_COORDINATOR`, `ARGUS_GPU_TENANT_MANIFEST` and `ARGUS_GPU_TENANT` are gone from `.env.example`, and the
+  last two from compose; `.env.example` leaves the URL empty, so a copy of it gates nothing. An explicit
+  `ARGUS_GPU_COORDINATOR` still wins: compose passes it through blank, so an `.env` copied from an older example
+  (`none` beside a placeholder broker URL) keeps running ungated.
 - **The server registers with iris at startup** (`argus_cortex.gpu.aregistered` in its lifespan), keeps it
   registered, and signs off at shutdown, so the broker knows darkroom's kinds before its first lease. It never holds
   up startup, and does nothing without a broker URL.

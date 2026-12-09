@@ -2,8 +2,9 @@
 
 ``urlopen``'s timeout bounds each socket read, not the exchange: a server that sends a byte at a time keeps one
 ``resp.read(n)`` going for as long as it likes. :func:`read_capped` reads in chunks and stops once the deadline
-passes. One read already waiting can still take up to the socket timeout, so a caller that opens with timeout *T*
-and a deadline *T* after it started is done within about *2T*, however slowly the body arrives.
+passes. One read already waiting can still take up to the socket timeout. Callers start the deadline when the headers
+have arrived, so an answer already on its way is never refused: opened with timeout *T* and a deadline *T* after the
+headers, the body is done within about *2T* of them, however slowly it arrives.
 """
 
 from __future__ import annotations

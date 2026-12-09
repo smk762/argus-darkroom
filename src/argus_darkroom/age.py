@@ -84,10 +84,10 @@ def remote_age_status(base_url: str) -> AgeStatus:
     are there either way, and an older curator ignores the query.
     """
     url = base_url.rstrip("/") + "/health?checks=0"
-    deadline = time.monotonic() + PROBE_TIMEOUT
     try:
         with _OPENER.open(url, timeout=PROBE_TIMEOUT) as resp:
-            raw = read_capped(resp, MAX_BODY_BYTES, deadline)
+            # From the headers: an answer that has arrived is read, and only a slow body is cut off.
+            raw = read_capped(resp, MAX_BODY_BYTES, time.monotonic() + PROBE_TIMEOUT)
     except urllib.error.HTTPError as exc:
         exc.close()  # it holds the response's socket
         # Only a 2xx vouches for the check. An error's body is not read: a proxy, a gateway or another service on
@@ -138,10 +138,10 @@ class HttpAgeEstimator:
             method="POST",
             headers={"Content-Type": "application/octet-stream", **peer_auth_headers("curator", self.url)},
         )
-        deadline = time.monotonic() + self.timeout
         try:
             with _OPENER.open(req, timeout=self.timeout) as resp:
-                raw = read_capped(resp, MAX_BODY_BYTES, deadline)
+                # From the headers: an answer that has arrived is read, and only a slow body is cut off.
+                raw = read_capped(resp, MAX_BODY_BYTES, time.monotonic() + self.timeout)
             if len(raw) > MAX_BODY_BYTES:
                 raise AgeUnavailable(f"age check answered with more than {MAX_BODY_BYTES} bytes")
             payload = json.loads(raw)
@@ -299,7 +299,11 @@ class CuratorAgeEstimator:
         if check in _PEOPLE_CHECK_FAILED:
             detail = getattr(result, "people_error", None) or check
             raise AgeUnavailable(f"people check {check}: {detail}")
-        if check is not None and check != "ok":
+        if check is None:
+            # The body pass never ran (curator had no body detector), though the config asks for it: a faceless minor
+            # would go unread, so this is no check. The same rule as an HTTP answer without people_check.
+            raise AgeUnavailable("people check missing")
+        if check != "ok":
             raise AgeUnavailable(f"people check {check!r}")
         faces: list[FaceAge] = []
         for face in result.faces:

@@ -1036,13 +1036,14 @@ class Engine:
             image=image,
         )
         if decision.released:
-            record = self._release(record, rendered.image)
             if control is not None and request.pose is not None and request.pose.verify:
-                # Only now, and only for a released image: a deleted or omitted one is sent nowhere. A measurement,
-                # after the verdict, that cannot change it; a check that fails is noted and costs nothing else.
+                # Only now, and only for an image the verdict releases: a deleted or omitted one is sent nowhere. A
+                # measurement, after the verdict, that cannot change it; a check that fails is noted and costs nothing
+                # else. Made before the release, so the record is saved once: a second save after it could write back
+                # over a removal (DELETE /record) or a depth map made while puppet was busy.
                 record.pose_adherence = self.pose_adherence(request, prepared, control, rendered.image, image, priority)
                 send("pose_adherence", record.pose_adherence.model_dump(mode="json"))
-                self.store.save(record)
+            record = self._release(record, rendered.image)
         else:
             self.store.save(record)  # a deleted or omitted image is never written: this is all that is kept
         send("complete", {"record": record.model_dump(mode="json")})
