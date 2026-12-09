@@ -113,6 +113,8 @@ change on a host is listed under "Behaviour changes" below.
 
 ### Changed
 
+- `uv.lock` is committed and CI checks it against `pyproject.toml` (`uv lock --check`). Installs still take the
+  pyproject ranges; after changing a dependency, run `uv lock` and commit the file.
 - CI calls argus-ci at its `v1.0.0` release, pinned by commit SHA, instead of the moving `@v1` tag; Dependabot proposes each later argus-ci release as a PR.
 - argus-cortex is pinned `>=0.16.1,<0.17`, and argus-curator, in the `age` and `dev` extras, `>=0.24,<0.25`: curator
   0.23 caps cortex below 0.16, so this needs the curator release on cortex 0.16.
