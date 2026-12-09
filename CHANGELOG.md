@@ -70,6 +70,20 @@ change on a host is listed under "Behaviour changes" below.
 
 ### Behaviour changes
 
+- **The age check sends curator's service token** (argus-cortex 0.20, ADR-0012). Curator now refuses a write without
+  its token, and `POST /faces?body=true` is one: with `ARGUS_CURATOR_API_TOKEN` set on curator, darkroom's age check
+  answered 401 and every image went unchecked for age (`age.failed`). The post now carries
+  `Authorization: Bearer <ARGUS_CURATOR_API_TOKEN>`, read from the environment, then the suite file, through cortex's
+  `peers.peer_auth_headers`; `GET /health` sends none. A 401 or 503 from curator now names the variable. Compose
+  passes `ARGUS_CURATOR_API_TOKEN` and `ARGUS_PLAIN_HTTP_KEY_HOSTS` through.
+- **No token goes over plain `http://` to a host nobody listed** (argus-cortex 0.20). The curator token, and now the
+  GPU broker's `ARGUS_GPU_BROKER_TOKEN` too, are kept back from an `http://` host that is neither loopback nor in
+  `ARGUS_PLAIN_HTTP_KEY_HOSTS`, with a warning naming the host. **Upgrading:** compose's default
+  `AGE_URL=http://host.docker.internal:8101` and a broker reached as `http://<IP>:8120` need their host in
+  `ARGUS_PLAIN_HTTP_KEY_HOSTS`, or https.
+- **The mounted suite file must be `root:argus` mode 640** (argus-cortex ADR-0011): cortex 0.20 refuses a root-owned
+  file other users can read in any other group. `compose.suite.yaml` adds the container to gid 8120 to read it.
+
 - **With no SingGuard URL the server starts closed instead of exiting** (#79). Under compose's
   `restart: unless-stopped` the exit was a restart loop with the reason only in the container's log. Now, when the
   URL is unset everywhere, `off`, or malformed, `argus-darkroom serve` stays up with no engine and no backend
@@ -123,8 +137,8 @@ change on a host is listed under "Behaviour changes" below.
 - `uv.lock` is committed and CI checks it against `pyproject.toml` (`uv lock --check`). Installs still take the
   pyproject ranges; after changing a dependency, run `uv lock` and commit the file.
 - CI calls argus-ci at its `v1.0.0` release, pinned by commit SHA, instead of the moving `@v1` tag; Dependabot proposes each later argus-ci release as a PR.
-- argus-cortex is pinned `>=0.16.1,<0.17`, and argus-curator, in the `age` and `dev` extras, `>=0.24,<0.25`: curator
-  0.23 caps cortex below 0.16, so this needs the curator release on cortex 0.16.
+- argus-cortex is pinned `>=0.20.0,<0.21`, and argus-curator, in the `age` and `dev` extras, `>=0.26,<0.27`: curator
+  0.25 caps cortex below 0.19, so this needs the curator release on cortex 0.20.
 
 - **`ARGUS_GPU_BROKER_URL` and `ARGUS_GPU_BROKER_TOKEN` are all the GPU broker needs** (argus-cortex 0.15,
   argus-cortex#204, argus-iris#47). The URL alone selects argus-iris; the tenant and kind defaults come from

@@ -225,7 +225,7 @@ by every Argus service on the host (see [Shared settings](#shared-settings-the-s
 | `SINGGUARD_URL` | | **Required**, here or as `ARGUS_SINGGUARD_URL`. Without it the server starts [closed](#without-singguard). |
 | `COMFYUI_URL` | `http://localhost:8188` | Unset: `ARGUS_COMFYUI_URL`, then the default. |
 | `NUDENET_URL` | | Unset: `ARGUS_NUDENET_URL`. Neither: SFW generation unavailable. Point it at the suite's shared 640m server (argus-cortex#79) once it is up; each record names the detector that scored it. |
-| `AGE_URL` | | Curator's `POST /faces?body=true`. Empty: the in-process `[age]` extra; where that cannot run, `ARGUS_CURATOR_URL`; else no age check. |
+| `AGE_URL` | | Curator's `POST /faces?body=true`. Empty: the in-process `[age]` extra; where that cannot run, `ARGUS_CURATOR_URL`; else no age check. The post carries curator's token, below. |
 | `MINOR_EXPOSED` | `frame` | How the `minor-exposed` rule places exposure: `frame` (any estimate under 18 anywhere in the image) or `overlap` (by box, see [Age check](#age-check-optional)). Any other value refuses to start. |
 | `OLLAMA_URL`, `OLLAMA_MODEL` | | Both set: `expand` is available. Unset, the URL is `ARGUS_OLLAMA_URL`. |
 | `PUPPET_URL` | | argus-puppet, which reads a pose photo and draws a pose's skeleton. Unset: `ARGUS_PUPPET_URL`. Neither: a request with a `pose` input is a 400. |
@@ -255,6 +255,13 @@ Each backend URL is found with argus-cortex's `peers`: darkroom's own variable f
 | Ollama | `ARGUS_DARKROOM_OLLAMA_URL` | `ARGUS_OLLAMA_URL` |
 | Curator (age check) | `ARGUS_DARKROOM_AGE_URL` | `ARGUS_CURATOR_URL`, as a fallback only |
 
+`POST /faces` is a write route on curator, so the age check sends curator's service token, the suite-wide
+`ARGUS_CURATOR_API_TOKEN` (argus-cortex ADR-0012, through `peers.peer_auth_headers`). With curator's token set, a
+post without it is refused (401) and that image's age check is skipped (logged as `age.failed`, naming the variable).
+The token is never sent over plain `http://` to a host that is neither loopback nor in `ARGUS_PLAIN_HTTP_KEY_HOSTS`
+(comma separated `host` or `host:port`): list `host.docker.internal` for compose's default `AGE_URL`, or use https.
+The same rule holds back `ARGUS_GPU_BROKER_TOKEN` from a broker reached by IP over plain http.
+
 Each name is read from the environment, then from the suite file: `~/.config/argus/suite.env` (mode 600;
 `python -m argus_cortex.settings --init` creates it), or `/etc/argus/suite.env` in a container. The GPU broker's
 `ARGUS_GPU_BROKER_URL` and `ARGUS_GPU_BROKER_TOKEN` can live there too. Anything set for darkroom itself still wins.
@@ -275,9 +282,9 @@ Each name is read from the environment, then from the suite file: `~/.config/arg
 
 Under Compose, `.env` may use either name, and [`compose.suite.yaml`](compose.suite.yaml) mounts the suite file
 read-only (`COMPOSE_FILE=compose.yaml:compose.suite.yaml` in `.env`). It is a separate file because a host without a
-suite file could not start with the mount in place. Known limit (argus-cortex#218): cortex reads the file only when
-it belongs to the user reading it or to root, and the image runs as its own unprivileged user, so today the mounted
-file must be owned by root.
+suite file could not start with the mount in place. The image runs as its own unprivileged user, so the mounted file
+must be `root:argus` mode 640 (argus-cortex ADR-0011), and the override adds the container to gid 8120;
+`python -m argus_cortex.settings --container` prints the setup.
 
 The compose service carries the labels argus-iris's directory finds it by: `argus.peer: darkroom`,
 `argus.service: argus-darkroom`, `argus.health: /health`, `argus.port: "8106"`.

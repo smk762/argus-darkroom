@@ -28,6 +28,10 @@ services:
       ARGUS_DARKROOM_NUDENET_URL: ${NUDENET_URL:-${ARGUS_NUDENET_URL:-}}
       # No suite-wide name here: ARGUS_CURATOR_URL is read from the suite file only, and only as a fallback.
       ARGUS_DARKROOM_AGE_URL: ${AGE_URL:-}
+      # Curator's service token, sent on the age check's POST /faces (a write route on curator). Blank here, darkroom
+      # looks in the suite file. Never sent over plain http to a host not in ARGUS_PLAIN_HTTP_KEY_HOSTS.
+      ARGUS_CURATOR_API_TOKEN: ${ARGUS_CURATOR_API_TOKEN:-}
+      ARGUS_PLAIN_HTTP_KEY_HOSTS: ${ARGUS_PLAIN_HTTP_KEY_HOSTS:-}
       ARGUS_DARKROOM_MINOR_EXPOSED: ${MINOR_EXPOSED:-frame}
       ARGUS_DARKROOM_OLLAMA_URL: ${OLLAMA_URL:-${ARGUS_OLLAMA_URL:-}}
       ARGUS_DARKROOM_OLLAMA_MODEL: ${OLLAMA_MODEL:-}

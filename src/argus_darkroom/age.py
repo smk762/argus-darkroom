@@ -7,6 +7,11 @@ the suite-wide ``ARGUS_CURATOR_URL`` the fallback when the extra cannot run.
 
 An estimate is a tool's reading of a face, never a stated age, and is named as
 such everywhere it appears. It is never sent to SingGuard as context.
+
+``POST /faces`` is a write route on curator, so with curator's ``ARGUS_CURATOR_API_TOKEN`` set the post carries it as a
+bearer token (cortex's ``peers.peer_auth_headers``, ADR-0012), read from the environment and then the suite file. It is
+kept back over plain ``http://`` to a host that is neither loopback nor in ``ARGUS_PLAIN_HTTP_KEY_HOSTS``. The
+``/health`` probe is a read and sends none.
 """
 
 from __future__ import annotations
@@ -23,6 +28,7 @@ from http.client import HTTPException
 from typing import Protocol
 
 import structlog
+from argus_cortex.peers import peer_auth_headers
 
 from argus_darkroom.httpread import read_capped
 from argus_darkroom.models import AgeRecord, FaceAge, PersonAge
@@ -105,6 +111,13 @@ def remote_age_status(base_url: str) -> AgeStatus:
     return AgeStatus(False, "AGE_URL /health was not curator faces")
 
 
+# Curator answers 401 to a write without its token and 503 to one while it has none set; say which variable that is.
+_TOKEN_HINT = (
+    " (curator's POST /faces needs ARGUS_CURATOR_API_TOKEN, sent only over https, to loopback, or to a host in"
+    " ARGUS_PLAIN_HTTP_KEY_HOSTS)"
+)
+
+
 class HttpAgeEstimator:
     """MiVOLO estimates from curator's ``POST /faces?body=true``. The buffer is posted; nothing is written here."""
 
@@ -123,7 +136,7 @@ class HttpAgeEstimator:
             self.url,
             data=data,
             method="POST",
-            headers={"Content-Type": "application/octet-stream"},
+            headers={"Content-Type": "application/octet-stream", **peer_auth_headers("curator", self.url)},
         )
         deadline = time.monotonic() + self.timeout
         try:
@@ -138,7 +151,8 @@ class HttpAgeEstimator:
                     detail = exc.read(800).decode("utf-8", errors="replace")[:200]
                 except (HTTPException, OSError, ValueError):
                     detail = ""
-            raise AgeUnavailable(f"age check returned HTTP {exc.code}: {detail}") from exc
+            hint = _TOKEN_HINT if exc.code in (401, 503) else ""
+            raise AgeUnavailable(f"age check returned HTTP {exc.code}: {detail}{hint}") from exc
         except (urllib.error.URLError, HTTPException, OSError, TimeoutError, ValueError) as exc:
             # ValueError covers a body that is not JSON; HTTPException one that is cut short.
             raise AgeUnavailable(f"age check failed: {exc}") from exc

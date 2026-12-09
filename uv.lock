@@ -3,10 +3,10 @@ revision = 5
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'emscripten'",
-    "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
-    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version >= '3.14' and sys_platform != 'emscripten'",
+    "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.13.*' and sys_platform != 'emscripten'",
+    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.12.*' and sys_platform != 'emscripten'",
     "python_full_version < '3.12'",
 ]
@@ -44,14 +44,14 @@ wheels = [
 
 [[package]]
 name = "argus-cortex"
-version = "0.16.1"
+version = "0.20.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/95/90/5208440b57d9d0a1fa0ed06d9fc6e91ddb06cae4e740110f8c18e010befd/argus_cortex-0.16.1.tar.gz", hash = "sha256:e051a090f19e9a5920ae214430606c03dc7ee8d5c8ff09bb75987fe332165d35", size = 393467, upload-time = "2026-11-23T22:57:14.408Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/36/fb/e5aa899ab1245373d2e8d47590774126f7ec67b3f4555a74de4958b590c9/argus_cortex-0.20.0.tar.gz", hash = "sha256:6168e13946567f39f87894ddf0c5b9ba23fdf125a9d0539b29150bb645cb0a08", size = 556723, upload-time = "2026-12-09T09:19:55.256Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d3/1e/319842c04aa02c51e81961e5d663a7707a0b195149a632dcd40ee03ab8c6/argus_cortex-0.16.1-py3-none-any.whl", hash = "sha256:546a9220935730b82aee6a507c16786e640c5ebf0eb2bc1b87e60632838bb7be", size = 160061, upload-time = "2026-11-23T22:57:12.706Z" },
+    { url = "https://files.pythonhosted.org/packages/7f/0a/a80ed8d0e45b8f5766c1dcd613d86e5cc78c5e898fea819e0cc9eef8d748/argus_cortex-0.20.0-py3-none-any.whl", hash = "sha256:525a9e134ee6cc57b0317ccdbf93327ed333c8bc1e22ee56f96cb7d5d428fe09", size = 220805, upload-time = "2026-12-09T09:19:53.789Z" },
 ]
 
 [package.optional-dependencies]
@@ -71,7 +71,7 @@ yaml = [
 
 [[package]]
 name = "argus-curator"
-version = "0.24.0"
+version = "0.26.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "argus-cortex" },
@@ -82,9 +82,9 @@ dependencies = [
     { name = "pydantic" },
     { name = "structlog" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f5/23/474da2c7124e4a67d0a2be743fa971450dfb028f803a7d49cc99240a8b74/argus_curator-0.24.0.tar.gz", hash = "sha256:1bca3dee1bacfa91ff0a0eb68495544bd346359aa6f6d8571ca1b35d764e2a88", size = 690660, upload-time = "2026-11-24T03:11:12.028Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/1a/16/98a3738d96d9398d45c47fa0296ef7103a3a0e001abe23141ea2ff7528b7/argus_curator-0.26.0.tar.gz", hash = "sha256:1838628f3c039dfdbf16b5af567f6c3a0b8f023638587289c6e2fea505cb22c5", size = 918786, upload-time = "2026-12-09T20:00:52.83Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/28/76/c0f7a17736aaf69bef7e03cbf4f6fed55cc8c570e2b2d30a4cde3eee9f5c/argus_curator-0.24.0-py3-none-any.whl", hash = "sha256:32308768ef1e1cf7e5ed33fa000c23d47bafa9160550c5888cd3e48ad7c3a9ab", size = 326840, upload-time = "2026-11-24T03:11:10.554Z" },
+    { url = "https://files.pythonhosted.org/packages/ef/7b/da173079b60933d6789fb256b14f330c8784fe918e69f163edb81c8e448a/argus_curator-0.26.0-py3-none-any.whl", hash = "sha256:34e241fbcf2ee8dc41846c62a3c25da55a92e09e380fdf99d439130d3af0f896", size = 333900, upload-time = "2026-12-09T20:00:50.851Z" },
 ]
 
 [package.optional-dependencies]
@@ -133,9 +133,9 @@ server = [
 
 [package.metadata]
 requires-dist = [
-    { name = "argus-cortex", extras = ["images", "remote", "server", "yaml"], specifier = ">=0.16.1,<0.17" },
-    { name = "argus-curator", marker = "extra == 'dev'", specifier = ">=0.24,<0.25" },
-    { name = "argus-curator", extras = ["faces"], marker = "extra == 'age'", specifier = ">=0.24,<0.25" },
+    { name = "argus-cortex", extras = ["images", "remote", "server", "yaml"], specifier = ">=0.20.0,<0.21" },
+    { name = "argus-curator", marker = "extra == 'dev'", specifier = ">=0.26,<0.27" },
+    { name = "argus-curator", extras = ["faces"], marker = "extra == 'age'", specifier = ">=0.26,<0.27" },
     { name = "fastapi", marker = "extra == 'dev'", specifier = ">=0.110" },
     { name = "fastapi", marker = "extra == 'server'", specifier = ">=0.110" },
     { name = "httpx2", marker = "extra == 'dev'", specifier = ">=2.7" },
@@ -630,10 +630,10 @@ version = "3.7"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'emscripten'",
-    "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
-    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version >= '3.14' and sys_platform != 'emscripten'",
+    "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.13.*' and sys_platform != 'emscripten'",
+    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.12.*' and sys_platform != 'emscripten'",
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/dc/76/3af777226b63a5e64a6b36b1ec5855c14e2b94a37096d4760e595fc43511/networkx-3.7.tar.gz", hash = "sha256:fd77a511bd90f39f3d016351345b52cf5319b813bdca01de3f755d3cca62e96a", size = 1866482, upload-time = "2026-09-21T16:45:16.974Z" }
@@ -729,10 +729,10 @@ version = "2.5.5"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'emscripten'",
-    "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
-    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version >= '3.14' and sys_platform != 'emscripten'",
+    "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.13.*' and sys_platform != 'emscripten'",
+    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.12.*' and sys_platform != 'emscripten'",
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/4e/3a/8770c288c47f0b5c2a786d3c20e79f66fd245f2d42cd232d7cd5e00e83e5/numpy-2.5.5.tar.gz", hash = "sha256:5cddc243c75114ba845f01b1f87aca1572dbf7b6c2d88636ed3e1d2bccd7f1bf", size = 20873892, upload-time = "2026-11-15T21:32:28.607Z" }
@@ -1309,10 +1309,10 @@ version = "1.10.0"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'emscripten'",
-    "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
-    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version >= '3.14' and sys_platform != 'emscripten'",
+    "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.13.*' and sys_platform != 'emscripten'",
+    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.12.*' and sys_platform != 'emscripten'",
 ]
 dependencies = [
@@ -1711,10 +1711,10 @@ version = "1.18.1"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'emscripten'",
-    "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
-    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version >= '3.14' and sys_platform != 'emscripten'",
+    "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.13.*' and sys_platform != 'emscripten'",
+    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.12.*' and sys_platform != 'emscripten'",
 ]
 dependencies = [
@@ -1845,10 +1845,10 @@ version = "2026.11.26"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'emscripten'",
-    "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
-    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version >= '3.14' and sys_platform != 'emscripten'",
+    "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.13.*' and sys_platform != 'emscripten'",
+    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.12.*' and sys_platform != 'emscripten'",
 ]
 dependencies = [

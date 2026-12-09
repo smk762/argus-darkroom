@@ -195,12 +195,15 @@ class FakeFaces:
         self.health_status = health_status
         self.posts: list[bytes] = []
         self.paths: list[str] = []
+        self.authorizations: list[str | None] = []  # each POST's Authorization header, None when absent
+        self.get_authorizations: list[str | None] = []
         self.gets = 0
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self) -> None:
                 fake.gets += 1
+                fake.get_authorizations.append(self.headers.get("Authorization"))
                 health = fake.health
                 data = health if isinstance(health, bytes) else json.dumps(health).encode()
                 self.send_response(fake.health_status)
@@ -211,6 +214,7 @@ class FakeFaces:
 
             def do_POST(self) -> None:
                 fake.paths.append(self.path)
+                fake.authorizations.append(self.headers.get("Authorization"))
                 fake.posts.append(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
                 payload: dict = {"source": "mivolo", "faces": fake.faces}
                 if not fake.omit_people:
