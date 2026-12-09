@@ -26,6 +26,7 @@ SYSTEM_PROMPT = (
 SYSTEM_PROMPT_SHA256 = hashlib.sha256(SYSTEM_PROMPT.encode()).hexdigest()
 
 MAX_CHARS = 1500  # a runaway model must not make the final prompt unboundedly long
+MAX_BODY_BYTES = 1 << 20  # a chat answer of 400 tokens is a few kB; a larger body is not read into memory
 DEFAULT_TIMEOUT = 120.0
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 _QUOTES = "\"'`“”‘’"
@@ -81,7 +82,10 @@ class OllamaExpander:
         )
         try:
             with _OPENER.open(req, timeout=self.timeout) as resp:
-                payload = json.loads(resp.read())
+                raw = resp.read(MAX_BODY_BYTES + 1)
+            if len(raw) > MAX_BODY_BYTES:
+                raise ExpansionError(f"Ollama answered with more than {MAX_BODY_BYTES} bytes")
+            payload = json.loads(raw)
         except urllib.error.HTTPError as exc:
             exc.close()
             raise ExpansionError(f"Ollama returned HTTP {exc.code}") from exc

@@ -332,11 +332,15 @@ def _serve_records(app: FastAPI, store: RecordStore, record_lock: threading.Lock
                 for path in sorted(store.root.glob("*.json")):
                     if not valid_id(path.stem):
                         continue
-                    zf.write(path, f"records/{path.name}")
+                    # No lock is held here, so a DELETE /record or a purge can win the race against the glob, and a
+                    # user removing an image (or its depth map) the race between the check and the read: a file that
+                    # has gone by then is left out, never a broken zip. ZipFile.write opens the source before it
+                    # writes a header, so a miss leaves nothing behind. A deleted record takes its files with it.
+                    try:
+                        zf.write(path, f"records/{path.name}")
+                    except FileNotFoundError:
+                        continue
                     yield sink.take()
-                    # No lock is held here, so a user removing an image (or its depth map) can win the race
-                    # between the check and the read: a file that has gone by then is left out, never a broken zip.
-                    # ZipFile.write opens the source before it writes a header, so a miss leaves nothing behind.
                     image_path = store.root / f"{path.stem}.png"
                     if image_path.is_file():
                         with contextlib.suppress(FileNotFoundError):

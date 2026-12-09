@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -61,8 +62,16 @@ def test_post_sends_an_http_url(monkeypatch: pytest.MonkeyPatch) -> None:
     }
 
 
-def test_the_opener_speaks_http_only() -> None:
-    names = {type(handler).__name__ for handler in smoke.HTTP_ONLY.handlers}
-    assert {"HTTPHandler", "HTTPSHandler", "UnknownHandler"} <= names
-    assert "FileHandler" not in names
-    assert "FTPHandler" not in names
+def test_the_opener_speaks_http_only(tmp_path: Path) -> None:
+    handlers = smoke.HTTP_ONLY.handlers
+    for wanted in (urllib.request.HTTPHandler, urllib.request.HTTPSHandler, urllib.request.UnknownHandler):
+        assert any(isinstance(handler, wanted) for handler in handlers)
+    # By class, so a subclass under another name is caught too.
+    local = (urllib.request.FileHandler, urllib.request.FTPHandler, urllib.request.DataHandler)
+    assert not any(isinstance(handler, local) for handler in handlers)
+    # And by behaviour: whatever the handlers are called, these schemes do not open.
+    secret = tmp_path / "secret.txt"
+    secret.write_text("local file")
+    for url in (secret.as_uri(), "ftp://127.0.0.1:1/secret.txt", "data:text/plain,hi"):
+        with pytest.raises(urllib.error.URLError, match="unknown url type"):
+            smoke.HTTP_ONLY.open(url, timeout=1)

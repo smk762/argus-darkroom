@@ -108,6 +108,10 @@ change on a host is listed under "Behaviour changes" below.
   suite file. With none of them, the container starts closed (see above): "darkroom never runs unguarded" is now
   held by darkroom itself and not by compose.
 - The age check's health probe asks curator for `GET /health?checks=0`.
+- The age check's health probe trusts `faces` / `mivolo` only from a 2xx answer. Any HTTP error is "unavailable",
+  naming the status; a 4xx whose body said `faces: true` used to count as available.
+- An answer over 1 MiB from curator (`/health`, `/faces`) or from Ollama (`/api/chat`) is refused instead of read
+  into memory: the age check is then unavailable (`age: null`, nothing deleted for it) and the expansion fails.
 - `GET /health` is no longer in `/openapi.json` (cortex's route is registered outside the schema).
 - `.env.example` drops `ARGUS_GPU_BROKER_FALLBACK` (compose still defaults it to `lease`).
 
@@ -116,6 +120,8 @@ change on a host is listed under "Behaviour changes" below.
 - The release workflow tags an image `latest` only when its tag is the newest final release: a pushed pre-release, or
   a backport pushed after a newer release, no longer moves `latest`. Only the two PyPI jobs hold `id-token: write`,
   and the image is built from the commit its revision label names, not from the tag's name.
+- `uv.lock` is committed and CI checks it against `pyproject.toml` (`uv lock --check`). Installs still take the
+  pyproject ranges; after changing a dependency, run `uv lock` and commit the file.
 - CI calls argus-ci at its `v1.0.0` release, pinned by commit SHA, instead of the moving `@v1` tag; Dependabot proposes each later argus-ci release as a PR.
 - argus-cortex is pinned `>=0.16.1,<0.17`, and argus-curator, in the `age` and `dev` extras, `>=0.24,<0.25`: curator
   0.23 caps cortex below 0.16, so this needs the curator release on cortex 0.16.
@@ -214,6 +220,7 @@ change on a host is listed under "Behaviour changes" below.
 
 ### Fixed
 
+- `GET /archive` leaves out a record deleted (`DELETE /record/{id}` or a purge) while the archive streams, instead of cutting the zip short after its 200. A removed image or depth map was already left out; the record file itself was not.
 - The spec said darkroom applied curator's `minor_exposed` rule; it applied the whole-frame rule. It now describes
   both rules and the default.
 - `overlap` places exposure only by the boxes of a NudeNet detector that names itself on `/health`. With one that does

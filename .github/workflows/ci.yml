@@ -34,6 +34,17 @@ jobs:
       - run: uv venv && uv pip install -e ".[cli]"
       - run: uv run --no-sync argus-darkroom schema --check
 
+  # uv.lock pins every dependency. Nothing installs from it (the image and CI take the pyproject ranges), so this is
+  # what keeps it true: a dependency change in pyproject.toml must come with `uv lock`.
+  lock:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: true
+      - run: uv lock --check
+
   suite-rules:
     # argus-ci suite rules: lint rules that each eliminate a finding class. New violations fail;
     # existing ones are in .suite-rules-baseline.json, which may only shrink.
