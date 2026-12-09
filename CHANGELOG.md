@@ -113,6 +113,9 @@ change on a host is listed under "Behaviour changes" below.
 
 ### Changed
 
+- The release workflow tags an image `latest` only when its tag is the newest final release: a pushed pre-release, or
+  a backport pushed after a newer release, no longer moves `latest`. Only the two PyPI jobs hold `id-token: write`,
+  and the image is built from the commit its revision label names, not from the tag's name.
 - CI calls argus-ci at its `v1.0.0` release, pinned by commit SHA, instead of the moving `@v1` tag; Dependabot proposes each later argus-ci release as a PR.
 - argus-cortex is pinned `>=0.16.1,<0.17`, and argus-curator, in the `age` and `dev` extras, `>=0.24,<0.25`: curator
   0.23 caps cortex below 0.16, so this needs the curator release on cortex 0.16.
