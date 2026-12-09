@@ -84,6 +84,12 @@ def test_errors_are_expansion_errors(ollama) -> None:
         OllamaExpander("http://127.0.0.1:1", "m", timeout=1).expand("a cat")
 
 
+def test_an_oversized_answer_is_an_error_not_a_truncated_prompt(ollama) -> None:
+    ollama.reply = "a cat, " * ((1 << 20) // 7 + 1)  # past expansion.MAX_BODY_BYTES
+    with pytest.raises(ExpansionError, match="more than"):
+        OllamaExpander(ollama.url, "m").expand("a cat")
+
+
 def test_an_expander_needs_a_url_and_a_model() -> None:
     with pytest.raises(ValueError):
         OllamaExpander("", "m")

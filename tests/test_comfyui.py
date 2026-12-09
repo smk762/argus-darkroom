@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import json
-import urllib.request
-
 import pytest
 from fake_comfyui import IMAGE_HEADER, PREVIEW_HEADER, FakeComfyUI, event, grey_png
 
@@ -100,13 +97,7 @@ def test_the_fake_interrupts_only_the_running_prompt_as_comfyui_does() -> None:
     # A pending prompt survives /interrupt in ComfyUI: only /queue {delete} drops it. A client that only
     # interrupted a queued prompt would leak a generation, and the fake must let a test see that.
     def interrupt(fake: FakeComfyUI, body: dict) -> None:
-        req = urllib.request.Request(
-            fake.url + "/interrupt",
-            data=json.dumps(body).encode(),
-            method="POST",
-            headers={"Content-Type": "application/json"},
-        )
-        urllib.request.urlopen(req, timeout=5).close()
+        client(fake)._request("POST", "/interrupt", body)
 
     with FakeComfyUI() as fake:
         fake.busy_with, fake.queued = "someone-else", ["ours"]

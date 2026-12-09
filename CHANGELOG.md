@@ -108,6 +108,10 @@ change on a host is listed under "Behaviour changes" below.
   suite file. With none of them, the container starts closed (see above): "darkroom never runs unguarded" is now
   held by darkroom itself and not by compose.
 - The age check's health probe asks curator for `GET /health?checks=0`.
+- The age check's health probe trusts `faces` / `mivolo` only from a 2xx answer. Any HTTP error is "unavailable",
+  naming the status; a 4xx whose body said `faces: true` used to count as available.
+- An answer over 1 MiB from curator (`/health`, `/faces`) or from Ollama (`/api/chat`) is refused instead of read
+  into memory: the age check is then unavailable (`age: null`, nothing deleted for it) and the expansion fails.
 - `GET /health` is no longer in `/openapi.json` (cortex's route is registered outside the schema).
 - `.env.example` drops `ARGUS_GPU_BROKER_FALLBACK` (compose still defaults it to `lease`).
 
