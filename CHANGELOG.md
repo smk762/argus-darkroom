@@ -211,6 +211,7 @@ change on a host is listed under "Behaviour changes" below.
 
 ### Fixed
 
+- `GET /archive` leaves out a record deleted (`DELETE /record/{id}` or a purge) while the archive streams, instead of cutting the zip short after its 200. A removed image or depth map was already left out; the record file itself was not.
 - The spec said darkroom applied curator's `minor_exposed` rule; it applied the whole-frame rule. It now describes
   both rules and the default.
 - `overlap` places exposure only by the boxes of a NudeNet detector that names itself on `/health`. With one that does
