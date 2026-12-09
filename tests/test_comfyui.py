@@ -135,6 +135,42 @@ def test_a_dropped_websocket_stops_the_prompt_it_can_no_longer_hear() -> None:
         assert fake.history == {}
 
 
+def test_a_progress_callback_that_raises_stops_the_prompt() -> None:
+    # The caller gave up mid-run (a cancel, a client that went away). The prompt must not keep the shared GPU.
+    class Cancelled(Exception):
+        pass
+
+    def cancel(value: int, total: int) -> None:
+        raise Cancelled
+
+    script = scripted(
+        lambda pid: event("executing", node="3", prompt_id=pid),
+        lambda pid: event("progress", value=1, max=2, node="3", prompt_id=pid),
+    )
+    with FakeComfyUI(script) as fake:
+        with pytest.raises(Cancelled):
+            client(fake).render(GRAPH, "9", on_progress=cancel)
+        assert len(fake.interrupted) == 1
+        assert fake.interrupts == [{"prompt_id": fake.interrupted[0]}]
+        assert fake.history == {}
+
+
+def test_json_frames_that_are_not_events_are_skipped() -> None:
+    script = scripted(
+        [1, 2],
+        "text",
+        None,
+        {"type": "executing", "data": "9"},
+        {"type": "progress", "data": [1, 2]},
+        lambda pid: event("executing", node="9", prompt_id=pid),
+        IMAGE_HEADER + grey_png(),
+        lambda pid: event("executing", node=None, prompt_id=pid),
+    )
+    with FakeComfyUI(script) as fake:
+        assert client(fake).render(GRAPH, "9").image == fake.png
+        assert fake.interrupted == []
+
+
 @pytest.mark.parametrize(
     ("messages", "match"),
     [
