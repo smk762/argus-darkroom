@@ -163,8 +163,10 @@ class FakeFaces:
         health: dict | bytes | None = None,
         status: int = 200,
         health_status: int = 200,
+        cut_short: bool = False,
     ) -> None:
         self.faces = faces or []
+        self.cut_short = cut_short  # every answer stops halfway through the body it promised
         self.people = people
         self.people_check = people_check
         self.people_error = people_error
@@ -187,7 +189,7 @@ class FakeFaces:
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
-                self.wfile.write(data)
+                self.wfile.write(data[: len(data) // 2] if fake.cut_short else data)
 
             def do_POST(self) -> None:
                 fake.paths.append(self.path)
@@ -203,7 +205,7 @@ class FakeFaces:
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
-                self.wfile.write(data)
+                self.wfile.write(data[: len(data) // 2] if fake.cut_short else data)
 
             def log_message(self, *args: object) -> None:
                 pass

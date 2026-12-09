@@ -167,7 +167,14 @@ class ComfyUIClient:
 
         ComfyUI is shared: a bare ``/interrupt`` stops whatever is running, which may be another client's job (ours
         still queued behind it, or just finished). So it is sent only when ``/queue`` shows ours running, and names
-        the prompt, which a ComfyUI that knows ``prompt_id`` also checks.
+        the prompt.
+
+        **A race this cannot close.** A ComfyUI that reads ``prompt_id`` from the body stops that prompt or nothing.
+        An older one ignores the body and stops whatever is running when the request lands: if ours finishes and
+        another client's job starts between the ``/queue`` read just before and the ``/interrupt``, that job is
+        stopped. ComfyUI has no way to ask which kind it is, and no atomic "stop this prompt if it is running", so
+        the window is kept to those two requests and accepted. The other choice, never interrupting, leaves a
+        prompt nobody will collect holding the shared GPU for its whole run.
         """
         try:
             self._request("POST", "/queue", {"delete": [prompt_id]})

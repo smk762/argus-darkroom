@@ -18,6 +18,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
+from http.client import HTTPException
 from typing import Protocol
 
 import structlog
@@ -28,6 +29,7 @@ logger = structlog.get_logger()
 
 PROBE_TIMEOUT = 2.0
 CHECK_TIMEOUT = 30.0
+MAX_BODY_BYTES = 1 << 20  # curator's answers are a few kB; a larger body is not one, and is not read into memory
 _PEOPLE_CHECK_FAILED = frozenset({"detection_failed", "body_ages_failed"})
 
 
@@ -76,19 +78,17 @@ def remote_age_status(base_url: str) -> AgeStatus:
     url = base_url.rstrip("/") + "/health?checks=0"
     try:
         with _OPENER.open(url, timeout=PROBE_TIMEOUT) as resp:
-            raw = resp.read()
+            raw = resp.read(MAX_BODY_BYTES + 1)
     except urllib.error.HTTPError as exc:
-        with exc:  # it holds the response's socket: close it on every path
-            # A server error cannot vouch for the check, whatever its body says.
-            if exc.code >= 500:
-                return AgeStatus(False, f"AGE_URL /health returned HTTP {exc.code}")
-            # Any other HTTP answer means the server is up; still need faces/mivolo in the body.
-            try:
-                raw = exc.read()
-            except (OSError, ValueError):
-                raw = b""
-    except (urllib.error.URLError, OSError, ValueError, TimeoutError):
+        exc.close()  # it holds the response's socket
+        # Only a 2xx vouches for the check. An error's body is not read: a proxy, a gateway or another service on
+        # the port can answer 4xx with any JSON it likes.
+        return AgeStatus(False, f"AGE_URL /health returned HTTP {exc.code}")
+    except (urllib.error.URLError, HTTPException, OSError, ValueError, TimeoutError):
+        # HTTPException: a reachable server that answers with a bad status line or cuts its body short.
         return AgeStatus(False, "AGE_URL did not answer")
+    if len(raw) > MAX_BODY_BYTES:
+        return AgeStatus(False, "AGE_URL /health was not curator faces")
     try:
         body = json.loads(raw) if raw else {}
     except ValueError:  # JSONDecodeError, and UnicodeDecodeError for a body in no UTF encoding
@@ -124,14 +124,19 @@ class HttpAgeEstimator:
         )
         try:
             with _OPENER.open(req, timeout=self.timeout) as resp:
-                payload = json.loads(resp.read())
+                raw = resp.read(MAX_BODY_BYTES + 1)
+            if len(raw) > MAX_BODY_BYTES:
+                raise AgeUnavailable(f"age check answered with more than {MAX_BODY_BYTES} bytes")
+            payload = json.loads(raw)
         except urllib.error.HTTPError as exc:
-            try:
-                detail = exc.read().decode("utf-8", errors="replace")[:200]
-            except (OSError, ValueError):
-                detail = ""
+            with exc:
+                try:
+                    detail = exc.read(800).decode("utf-8", errors="replace")[:200]
+                except (HTTPException, OSError, ValueError):
+                    detail = ""
             raise AgeUnavailable(f"age check returned HTTP {exc.code}: {detail}") from exc
-        except (urllib.error.URLError, OSError, TimeoutError, json.JSONDecodeError, ValueError) as exc:
+        except (urllib.error.URLError, HTTPException, OSError, TimeoutError, ValueError) as exc:
+            # ValueError covers a body that is not JSON; HTTPException one that is cut short.
             raise AgeUnavailable(f"age check failed: {exc}") from exc
         return _reading_from_payload(payload)
 
@@ -155,7 +160,7 @@ def _box(bbox: object) -> tuple[float, float, float, float] | None:
         return None
     try:
         box = (float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3]))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # OverflowError: a JSON integer too large for a float
         return None
     return box if all(math.isfinite(v) for v in box) else None
 
@@ -169,7 +174,7 @@ def _face_from_item(item: object, kind: str) -> FaceAge:
         raise AgeUnavailable(f"age check returned a {kind} without an estimate")
     try:
         box = (float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3]))
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise AgeUnavailable("age check returned a malformed bbox") from exc
     return FaceAge(age_estimate_years=years, bbox=box)
 
@@ -207,6 +212,9 @@ def _reading_from_payload(payload: object) -> AgeRecord:
     if payload.get("source", "mivolo") != "mivolo":
         raise AgeUnavailable(f"age check source was {payload.get('source')!r}, not mivolo")
     check = payload.get("people_check")
+    if check is not None and not isinstance(check, str):
+        # A list or an object here would raise TypeError from the set lookup below, not AgeUnavailable.
+        raise AgeUnavailable("age check returned a malformed people_check")
     if check in _PEOPLE_CHECK_FAILED:
         detail = payload.get("people_error") or check
         raise AgeUnavailable(f"people check {check}: {detail}")

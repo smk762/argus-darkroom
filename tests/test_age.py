@@ -239,6 +239,54 @@ def test_an_age_too_large_for_a_float_is_no_estimate() -> None:
         HttpAgeEstimator(fake.url).estimate(b"x")
 
 
+def test_remote_status_trusts_faces_only_from_a_2xx() -> None:
+    # A proxy, a gateway or another service on the port can answer 4xx with any JSON: that is not curator vouching.
+    with FakeFaces(health_status=404) as fake:
+        status = remote_age_status(fake.url)
+    assert not status.available
+    assert "404" in (status.reason or "")
+
+
+def test_remote_status_survives_an_answer_cut_short() -> None:
+    # Read whole, http.client raises IncompleteRead for this, which is neither an OSError nor a ValueError.
+    with FakeFaces(cut_short=True) as fake:
+        status = remote_age_status(fake.url)
+    assert not status.available
+    assert status.reason == "AGE_URL /health was not curator faces"
+
+
+def test_http_estimator_answer_cut_short_is_unavailable() -> None:
+    with FakeFaces(cut_short=True) as fake, pytest.raises(AgeUnavailable, match="age check failed"):
+        HttpAgeEstimator(fake.url).read(b"x")
+    with FakeFaces(cut_short=True, status=500) as fake, pytest.raises(AgeUnavailable, match="HTTP 500"):
+        HttpAgeEstimator(fake.url).read(b"x")
+
+
+def test_an_oversized_answer_is_not_read_into_memory() -> None:
+    padding = "x" * ((1 << 20) + 1)  # past age.MAX_BODY_BYTES
+    face = {"age_estimate_years": 34.2, "bbox": [1, 2, 3, 4], "padding": padding}
+    with FakeFaces(faces=[face]) as fake, pytest.raises(AgeUnavailable, match="more than"):
+        HttpAgeEstimator(fake.url).read(b"x")
+    with FakeFaces(health={"faces": True, "mivolo": True, "padding": padding}) as fake:
+        assert not remote_age_status(fake.url).available
+
+
+@pytest.mark.parametrize("check", [[], ["ok"], {"ok": True}, 1])
+def test_a_people_check_that_is_not_a_string_is_unavailable(check) -> None:
+    with FakeFaces(people_check=check) as fake, pytest.raises(AgeUnavailable, match="people_check"):
+        HttpAgeEstimator(fake.url).read(b"x")
+
+
+def test_a_bbox_too_large_for_a_float_is_unavailable_or_dropped() -> None:
+    face = {"age_estimate_years": 30, "bbox": [10**400, 2, 3, 4]}
+    with FakeFaces(faces=[face]) as fake, pytest.raises(AgeUnavailable, match="malformed bbox"):
+        HttpAgeEstimator(fake.url).read(b"x")
+    # A matched person that cannot be placed is dropped, which fails closed under the overlap rule.
+    good = {"age_estimate_years": 30, "bbox": [1, 2, 3, 4]}
+    with FakeFaces(faces=[good], people=[{**face, "face_index": 0}]) as fake:
+        assert HttpAgeEstimator(fake.url).read(b"x").people == []
+
+
 def test_remote_status_body_in_no_utf_encoding_is_not_curator() -> None:
     with FakeFaces(health=b"\x80\x81 not json") as fake:
         status = remote_age_status(fake.url)
