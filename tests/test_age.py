@@ -324,3 +324,62 @@ def test_a_blank_setting_keeps_its_default(monkeypatch) -> None:
         "sdxl",
         "cascade",
     )
+
+
+# -- curator's service token (cortex ADR-0012): POST /faces is a write route ------------------------------------------
+
+
+def test_http_estimator_sends_curators_token_on_the_post_only(monkeypatch) -> None:
+    monkeypatch.setenv("ARGUS_CURATOR_API_TOKEN", "fake-curator-token")
+    with FakeFaces() as fake:
+        assert remote_age_status(fake.url).available
+        HttpAgeEstimator(fake.url).estimate(b"x")
+    assert fake.authorizations == ["Bearer fake-curator-token"]
+    assert fake.get_authorizations == [None]  # /health is a read: no token
+
+
+def test_http_estimator_sends_no_token_when_none_is_set() -> None:
+    with FakeFaces() as fake:
+        HttpAgeEstimator(fake.url).estimate(b"x")
+    assert fake.authorizations == [None]
+
+
+def test_http_estimator_keeps_the_token_back_over_plain_http_to_an_unlisted_host(monkeypatch) -> None:
+    monkeypatch.setenv("ARGUS_CURATOR_API_TOKEN", "fake-curator-token")
+    sent: list[dict[str, str]] = []
+
+    def fake_open(req, timeout):  # noqa: ARG001
+        sent.append(dict(req.header_items()))
+        raise OSError("no network in this test")
+
+    monkeypatch.setattr("argus_darkroom.age._OPENER.open", fake_open)
+    with pytest.raises(AgeUnavailable):
+        HttpAgeEstimator("http://curator.example:8101").read(b"x")
+    monkeypatch.setenv("ARGUS_PLAIN_HTTP_KEY_HOSTS", "curator.example")
+    with pytest.raises(AgeUnavailable):
+        HttpAgeEstimator("http://curator.example:8101").read(b"x")
+    with pytest.raises(AgeUnavailable):
+        HttpAgeEstimator("https://curator.example").read(b"x")
+    assert ["Authorization" in h for h in sent] == [False, True, True]
+
+
+def test_http_estimator_reads_curators_token_from_the_suite_file(monkeypatch, tmp_path) -> None:
+    suite = tmp_path / "suite.env"
+    suite.write_text("ARGUS_CURATOR_API_TOKEN=from-the-suite-file\n")
+    suite.chmod(0o600)
+    monkeypatch.setenv("ARGUS_ENV_FILE", str(suite))
+    with FakeFaces() as fake:
+        HttpAgeEstimator(fake.url).estimate(b"x")
+    assert fake.authorizations == ["Bearer from-the-suite-file"]
+
+
+@pytest.mark.parametrize("status", [401, 503])
+def test_a_refused_age_check_names_curators_token(status: int) -> None:
+    with FakeFaces(status=status) as fake, pytest.raises(AgeUnavailable, match="ARGUS_CURATOR_API_TOKEN"):
+        HttpAgeEstimator(fake.url).estimate(b"x")
+
+
+def test_another_error_does_not_mention_the_token() -> None:
+    with FakeFaces(status=500) as fake, pytest.raises(AgeUnavailable) as caught:
+        HttpAgeEstimator(fake.url).estimate(b"x")
+    assert "TOKEN" not in str(caught.value)

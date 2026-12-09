@@ -27,6 +27,8 @@ def no_suite_settings(monkeypatch) -> None:
     monkeypatch.setenv("ARGUS_ENV_FILE", "off")
     for peer in ("SINGGUARD", "NUDENET", "COMFYUI", "OLLAMA", "CURATOR", "PUPPET"):
         monkeypatch.delenv(f"ARGUS_{peer}_URL", raising=False)
+    for name in ("ARGUS_CURATOR_API_TOKEN", "ARGUS_PLAIN_HTTP_KEY_HOSTS"):
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture
