@@ -117,6 +117,9 @@ change on a host is listed under "Behaviour changes" below.
 
 ### Changed
 
+- The release workflow tags an image `latest` only when its tag is the newest final release: a pushed pre-release, or
+  a backport pushed after a newer release, no longer moves `latest`. Only the two PyPI jobs hold `id-token: write`,
+  and the image is built from the commit its revision label names, not from the tag's name.
 - `uv.lock` is committed and CI checks it against `pyproject.toml` (`uv lock --check`). Installs still take the
   pyproject ranges; after changing a dependency, run `uv lock` and commit the file.
 - CI calls argus-ci at its `v1.0.0` release, pinned by commit SHA, instead of the moving `@v1` tag; Dependabot proposes each later argus-ci release as a PR.
