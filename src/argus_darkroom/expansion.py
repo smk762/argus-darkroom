@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from http.client import HTTPException
 
+from argus_darkroom.httpread import read_capped
 from argus_darkroom.models import Expansion
 
 SYSTEM_PROMPT = (
@@ -80,9 +82,10 @@ class OllamaExpander:
         req = urllib.request.Request(
             url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}, method="POST"
         )
+        deadline = time.monotonic() + self.timeout
         try:
             with _OPENER.open(req, timeout=self.timeout) as resp:
-                raw = resp.read(MAX_BODY_BYTES + 1)
+                raw = read_capped(resp, MAX_BODY_BYTES, deadline)
             if len(raw) > MAX_BODY_BYTES:
                 raise ExpansionError(f"Ollama answered with more than {MAX_BODY_BYTES} bytes")
             payload = json.loads(raw)

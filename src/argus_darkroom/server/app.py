@@ -46,6 +46,7 @@ import urllib.request
 import zipfile
 from collections.abc import AsyncIterator, Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Literal
 
 import structlog
@@ -325,6 +326,26 @@ def _serve_records(app: FastAPI, store: RecordStore, record_lock: threading.Lock
         """Every record (JSON), every stored image and every depth map (``depth/<id>.png``), as one zip. Deleted and
         omitted images were never written, so they are not in it."""
 
+        def read(path: Path, name: str) -> tuple[zipfile.ZipInfo, bytes] | None:
+            try:
+                return zipfile.ZipInfo.from_file(path, name), path.read_bytes()
+            except FileNotFoundError:
+                return None
+
+        def snapshot(record_id: str) -> list[tuple[zipfile.ZipInfo, bytes]]:
+            """A record and its files as they stood at one moment. Every route that removes an image, a depth map or
+            a record does it under record_lock, so read under it the JSON never names an image the zip leaves out.
+            A record deleted since the glob has no JSON, and takes its files with it."""
+            with record_lock:
+                found = read(store.root / f"{record_id}.json", f"records/{record_id}.json")
+                if found is None:
+                    return []
+                files = [
+                    read(store.root / f"{record_id}.png", f"images/{record_id}.png"),
+                    read(store.root / f"{record_id}{DEPTH_SUFFIX}", f"depth/{record_id}.png"),
+                ]
+            return [found, *(f for f in files if f is not None)]
+
         def stream() -> Iterator[bytes]:
             sink = _Sink()
             with zipfile.ZipFile(sink, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -332,24 +353,11 @@ def _serve_records(app: FastAPI, store: RecordStore, record_lock: threading.Lock
                 for path in sorted(store.root.glob("*.json")):
                     if not valid_id(path.stem):
                         continue
-                    # No lock is held here, so a DELETE /record or a purge can win the race against the glob, and a
-                    # user removing an image (or its depth map) the race between the check and the read: a file that
-                    # has gone by then is left out, never a broken zip. ZipFile.write opens the source before it
-                    # writes a header, so a miss leaves nothing behind. A deleted record takes its files with it.
-                    try:
-                        zf.write(path, f"records/{path.name}")
-                    except FileNotFoundError:
-                        continue
-                    yield sink.take()
-                    image_path = store.root / f"{path.stem}.png"
-                    if image_path.is_file():
-                        with contextlib.suppress(FileNotFoundError):
-                            zf.write(image_path, f"images/{image_path.name}")
-                        yield sink.take()
-                    depth_path = store.root / f"{path.stem}{DEPTH_SUFFIX}"
-                    if depth_path.is_file():
-                        with contextlib.suppress(FileNotFoundError):
-                            zf.write(depth_path, f"depth/{path.stem}.png")
+                    # The files are read under the lock and compressed outside it, so a slow download holds the
+                    # lock for one record's reads at a time, never for the zip.
+                    for info, data in snapshot(path.stem):
+                        info.compress_type = zipfile.ZIP_DEFLATED
+                        zf.writestr(info, data)
                         yield sink.take()
             yield sink.take()
 

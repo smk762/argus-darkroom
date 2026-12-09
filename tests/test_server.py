@@ -640,14 +640,14 @@ def test_an_image_removed_while_the_archive_streams_is_left_out_not_a_broken_zip
     c = client(rig)
     record = generate(c)
     image = rig.out / f"{record['id']}.png"
-    real_write = zipfile.ZipFile.write
+    real_from_file = zipfile.ZipInfo.from_file
 
-    def write_after_a_removal(self, filename, *args, **kwargs):
-        if filename == image:  # a DELETE /record lands between the archive's is_file() check and its read
+    def read_after_a_removal(filename, *args, **kwargs):
+        if filename == image:  # the image goes, by a route that skips the lock, just before the archive reads it
             image.unlink()
-        return real_write(self, filename, *args, **kwargs)
+        return real_from_file(filename, *args, **kwargs)
 
-    monkeypatch.setattr(zipfile.ZipFile, "write", write_after_a_removal)
+    monkeypatch.setattr(zipfile.ZipInfo, "from_file", read_after_a_removal)
     r = c.get("/archive")
     assert r.status_code == 200
     zf = zipfile.ZipFile(io.BytesIO(r.content))
@@ -659,19 +659,46 @@ def test_a_record_deleted_while_the_archive_streams_is_left_out_not_a_broken_zip
     c = client(rig)
     gone, kept = (generate(c, {"seed": n})["id"] for n in range(2))
     record = rig.out / f"{gone}.json"
-    real_write = zipfile.ZipFile.write
+    real_from_file = zipfile.ZipInfo.from_file
 
-    def write_after_a_delete(self, filename, *args, **kwargs):
+    def read_after_a_delete(filename, *args, **kwargs):
         if filename == record:  # a DELETE /record lands after the archive listed the record, before it reads it
             c.app.state.engine.store.delete(gone)
-        return real_write(self, filename, *args, **kwargs)
+        return real_from_file(filename, *args, **kwargs)
 
-    monkeypatch.setattr(zipfile.ZipFile, "write", write_after_a_delete)
+    monkeypatch.setattr(zipfile.ZipInfo, "from_file", read_after_a_delete)
     r = c.get("/archive")
     assert r.status_code == 200
     zf = zipfile.ZipFile(io.BytesIO(r.content))
     assert sorted(zf.namelist()) == [f"images/{kept}.png", f"records/{kept}.json"]
     assert zf.testzip() is None
+
+
+def test_a_record_in_the_archive_names_an_image_only_if_the_archive_holds_it(rig, monkeypatch) -> None:
+    c = client(rig)
+    record = generate(c)
+    image = rig.out / f"{record['id']}.png"
+    real_from_file = zipfile.ZipInfo.from_file
+    removals: list[threading.Thread] = []
+
+    def read_while_the_user_removes_it(filename, *args, **kwargs):
+        if filename == image and not removals:
+            # The user removes the image after the archive read the record, before it reads the image. Given a
+            # moment, the removal finishes first unless the archive holds what the removal waits on.
+            removal = threading.Thread(target=c.delete, args=(f"/record/{record['id']}",))
+            removals.append(removal)
+            removal.start()
+            removal.join(timeout=0.5)
+        return real_from_file(filename, *args, **kwargs)
+
+    monkeypatch.setattr(zipfile.ZipInfo, "from_file", read_while_the_user_removes_it)
+    r = c.get("/archive")
+    removals[0].join()
+    zf = zipfile.ZipFile(io.BytesIO(r.content))
+    archived = json.loads(zf.read(f"records/{record['id']}.json"))
+    assert archived["image"]["path"] is not None  # the archive saw the record before the removal ...
+    assert f"images/{record['id']}.png" in zf.namelist()  # ... so it holds the image the record names
+    assert c.get(f"/record/{record['id']}").json()["removed_at"] is not None  # and the removal still happened
 
 
 def test_the_archive_is_always_available_and_read_only(rig) -> None:

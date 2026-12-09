@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import math
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -23,6 +24,7 @@ from typing import Protocol
 
 import structlog
 
+from argus_darkroom.httpread import read_capped
 from argus_darkroom.models import AgeRecord, FaceAge, PersonAge
 
 logger = structlog.get_logger()
@@ -76,9 +78,10 @@ def remote_age_status(base_url: str) -> AgeStatus:
     are there either way, and an older curator ignores the query.
     """
     url = base_url.rstrip("/") + "/health?checks=0"
+    deadline = time.monotonic() + PROBE_TIMEOUT
     try:
         with _OPENER.open(url, timeout=PROBE_TIMEOUT) as resp:
-            raw = resp.read(MAX_BODY_BYTES + 1)
+            raw = read_capped(resp, MAX_BODY_BYTES, deadline)
     except urllib.error.HTTPError as exc:
         exc.close()  # it holds the response's socket
         # Only a 2xx vouches for the check. An error's body is not read: a proxy, a gateway or another service on
@@ -88,7 +91,7 @@ def remote_age_status(base_url: str) -> AgeStatus:
         # HTTPException: a reachable server that answers with a bad status line or cuts its body short.
         return AgeStatus(False, "AGE_URL did not answer")
     if len(raw) > MAX_BODY_BYTES:
-        return AgeStatus(False, "AGE_URL /health was not curator faces")
+        return AgeStatus(False, f"AGE_URL /health answered with more than {MAX_BODY_BYTES} bytes")
     try:
         body = json.loads(raw) if raw else {}
     except ValueError:  # JSONDecodeError, and UnicodeDecodeError for a body in no UTF encoding
@@ -122,9 +125,10 @@ class HttpAgeEstimator:
             method="POST",
             headers={"Content-Type": "application/octet-stream"},
         )
+        deadline = time.monotonic() + self.timeout
         try:
             with _OPENER.open(req, timeout=self.timeout) as resp:
-                raw = resp.read(MAX_BODY_BYTES + 1)
+                raw = read_capped(resp, MAX_BODY_BYTES, deadline)
             if len(raw) > MAX_BODY_BYTES:
                 raise AgeUnavailable(f"age check answered with more than {MAX_BODY_BYTES} bytes")
             payload = json.loads(raw)
@@ -172,10 +176,11 @@ def _face_from_item(item: object, kind: str) -> FaceAge:
     bbox = item.get("bbox")
     if years is None or not isinstance(bbox, (list, tuple)) or len(bbox) != 4:
         raise AgeUnavailable(f"age check returned a {kind} without an estimate")
-    try:
-        box = (float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3]))
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise AgeUnavailable("age check returned a malformed bbox") from exc
+    # NaN or infinity (JSON carries both, and float() reads "nan") is no place: every geometry test against it is
+    # False, so the overlap rule would never find an exposure on this face.
+    box = _box(bbox)
+    if box is None:
+        raise AgeUnavailable("age check returned a malformed bbox")
     return FaceAge(age_estimate_years=years, bbox=box)
 
 
