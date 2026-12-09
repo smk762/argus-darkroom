@@ -191,8 +191,8 @@ class ComfyUIClient:
     def render(self, graph: dict, save_node_id: str, on_progress: Progress | None = None) -> RenderResult:
         """Run *graph* and return the PNG sent by node *save_node_id*, held in memory only.
 
-        The prompt is deleted from ComfyUI's history whether the run succeeds or not. Raises
-        :class:`GenerationError`.
+        The prompt is deleted from ComfyUI's history whether the run succeeds or not, and stopped if the run ends
+        while it may still be queued or running. Raises :class:`GenerationError`.
         """
         client_id = CLIENT_PREFIX + secrets.token_hex(8)
         deadline = time.monotonic() + self.timeout
@@ -216,6 +216,12 @@ class ComfyUIClient:
             raise GenerationError(f"ComfyUI websocket failed: {exc}") from exc
         except GenerationError:
             if prompt_id is not None and time.monotonic() >= deadline:
+                self.interrupt(prompt_id)
+            raise
+        except BaseException:
+            # Anything else that ends the read early (the caller's on_progress raising, Ctrl-C): nobody is left to
+            # take the image, and with its history deleted below the prompt would hold the GPU unseen.
+            if prompt_id is not None:
                 self.interrupt(prompt_id)
             raise
         finally:
@@ -255,7 +261,11 @@ class ComfyUIClient:
                 event = json.loads(message)
             except ValueError:
                 continue
+            if not isinstance(event, dict):
+                continue  # JSON, but not an event
             kind, data = event.get("type"), event.get("data") or {}
+            if not isinstance(data, dict):
+                continue
             if data.get("prompt_id") not in (None, prompt_id):
                 continue  # another client's run
             if kind == "executing":

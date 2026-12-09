@@ -134,3 +134,13 @@ def test_decode_mask_scales_a_16_bit_mask_rather_than_clipping_it() -> None:
     out = load_node().decode_mask(base64.b64encode(buf.getvalue()).decode())
     assert out.shape == (1, 3)
     assert out[0, 0] == 0.0 and abs(out[0, 1] - 0.5) < 0.01 and out[0, 2] == 1.0
+
+
+def test_decode_scales_a_16_bit_greyscale_image_rather_than_clipping_it() -> None:
+    grey = np.array([[0, 32768, 65535]], dtype=np.uint16)
+    buf = io.BytesIO()
+    Image.fromarray(grey).save(buf, "PNG")
+    out = load_node().decode(base64.b64encode(buf.getvalue()).decode())
+    assert out.shape == (1, 3, 3)
+    assert out[0, 0].tolist() == [0.0, 0.0, 0.0] and out[0, 2].tolist() == [1.0, 1.0, 1.0]
+    assert all(abs(v - 0.5) < 0.01 for v in out[0, 1].tolist())
