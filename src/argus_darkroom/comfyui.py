@@ -41,6 +41,8 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 DEFAULT_TIMEOUT = 600.0  # one generation, from submit to image
 HTTP_TIMEOUT = 30.0
 RECV_POLL = 5.0  # how long one websocket read waits before the deadline is re-checked
+# The events that move a run along or end it. Each is acted on only when it names our prompt.
+_RUN_EVENTS = frozenset({"executing", "progress", "execution_error", "execution_interrupted"})
 
 
 class GenerationError(RuntimeError):
@@ -273,8 +275,11 @@ class ComfyUIClient:
             kind, data = event.get("type"), event.get("data") or {}
             if not isinstance(data, dict):
                 continue
-            if data.get("prompt_id") not in (None, prompt_id):
-                continue  # another client's run
+            if kind in _RUN_EVENTS and data.get("prompt_id") != prompt_id:
+                # Another client's run, or an event that does not say whose it is. ComfyUI broadcasts a run's
+                # events to every client when that prompt was queued without a client id, and every ComfyUI this
+                # client supports names the prompt on these four, so one without a prompt_id is never ours.
+                continue
             if kind == "executing":
                 current = data.get("node")
                 if current is None:

@@ -203,6 +203,30 @@ def test_another_clients_messages_are_ignored() -> None:
         assert client(fake).render(GRAPH, "9").image == fake.png
 
 
+@pytest.mark.parametrize(
+    "stray",
+    [
+        event("executing", node=None),  # would end our run early, before its image
+        event("execution_error", node_type="KSampler", exception_message="someone else's OOM"),
+        event("execution_interrupted"),
+    ],
+)
+def test_run_events_that_name_no_prompt_are_not_ours(stray) -> None:
+    # ComfyUI broadcasts a run's events to every client when that prompt was queued without a client id.
+    seen: list[tuple[int, int]] = []
+    script = scripted(
+        stray,
+        event("progress", value=7, max=9),
+        lambda pid: event("executing", node="9", prompt_id=pid),
+        IMAGE_HEADER + grey_png(),
+        lambda pid: event("progress", value=1, max=1, prompt_id=pid),
+        lambda pid: event("executing", node=None, prompt_id=pid),
+    )
+    with FakeComfyUI(script) as fake:
+        assert client(fake).render(GRAPH, "9", on_progress=lambda s, n: seen.append((s, n))).image == fake.png
+    assert seen == [(1, 1)]
+
+
 def test_unreachable_comfyui_is_a_generation_error() -> None:
     with pytest.raises(GenerationError):
         ComfyUIClient("http://127.0.0.1:1", http_timeout=1).render(GRAPH, "9")

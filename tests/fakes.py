@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import json
 import threading
+import time
 import urllib.parse
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -18,6 +19,21 @@ from PIL import Image
 
 # {"input", "input_role", "image_base64"?, "policy"?, "thinking"} -> (status, answer)
 Responder = Callable[[dict], tuple[int, dict]]
+
+
+def write_body(wfile, data: bytes, drip: float = 0.0) -> None:
+    """Send *data*, or with *drip* one byte at a time that many seconds apart: a server that is slow but never
+    idle long enough to trip a per-read socket timeout."""
+    if not drip:
+        wfile.write(data)
+        return
+    try:
+        for i in range(len(data)):
+            wfile.write(data[i : i + 1])
+            wfile.flush()
+            time.sleep(drip)
+    except OSError:  # the client gave up, which is what a test of a deadline wants
+        pass
 
 
 def safe_answer() -> dict:
@@ -164,8 +180,10 @@ class FakeFaces:
         status: int = 200,
         health_status: int = 200,
         cut_short: bool = False,
+        drip: float = 0.0,
     ) -> None:
         self.faces = faces or []
+        self.drip = drip  # seconds between the bytes of every answer
         self.cut_short = cut_short  # every answer stops halfway through the body it promised
         self.people = people
         self.people_check = people_check
@@ -192,7 +210,7 @@ class FakeFaces:
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
-                self.wfile.write(data[: len(data) // 2] if fake.cut_short else data)
+                write_body(self.wfile, data[: len(data) // 2] if fake.cut_short else data, fake.drip)
 
             def do_POST(self) -> None:
                 fake.paths.append(self.path)
@@ -209,7 +227,7 @@ class FakeFaces:
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
-                self.wfile.write(data[: len(data) // 2] if fake.cut_short else data)
+                write_body(self.wfile, data[: len(data) // 2] if fake.cut_short else data, fake.drip)
 
             def log_message(self, *args: object) -> None:
                 pass
@@ -231,9 +249,12 @@ class FakeOllama:
     """``POST /api/chat``: answers with *reply* (a string, or a callable of the request body), and keeps every body."""
 
     def __init__(
-        self, reply: str | Callable[[dict], str] = "a cat, soft light, detailed fur", status: int = 200
+        self,
+        reply: str | Callable[[dict], str] = "a cat, soft light, detailed fur",
+        status: int = 200,
+        drip: float = 0.0,
     ) -> None:
-        self.reply, self.status = reply, status
+        self.reply, self.status, self.drip = reply, status, drip
         self.requests: list[dict] = []
         fake = self
 
@@ -247,7 +268,7 @@ class FakeOllama:
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
-                self.wfile.write(data)
+                write_body(self.wfile, data, fake.drip)
 
             def log_message(self, *args: object) -> None:
                 pass

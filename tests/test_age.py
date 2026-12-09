@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 from fakes import FakeFaces
 
@@ -267,8 +269,32 @@ def test_an_oversized_answer_is_not_read_into_memory() -> None:
     face = {"age_estimate_years": 34.2, "bbox": [1, 2, 3, 4], "padding": padding}
     with FakeFaces(faces=[face]) as fake, pytest.raises(AgeUnavailable, match="more than"):
         HttpAgeEstimator(fake.url).read(b"x")
+    with FakeFaces(health={"faces": True, "mivolo": True, "padding": "x"}) as fake:
+        assert remote_age_status(fake.url).available  # the padding, not its key, is what is refused below
     with FakeFaces(health={"faces": True, "mivolo": True, "padding": padding}) as fake:
-        assert not remote_age_status(fake.url).available
+        status = remote_age_status(fake.url)
+        assert not status.available
+        assert status.reason is not None and "more than" in status.reason
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), "nan", "-inf"])
+def test_a_face_box_that_is_not_finite_is_unavailable(value) -> None:
+    # Every geometry test against NaN is False, so the overlap rule would find no exposure on such a face.
+    face = {"age_estimate_years": 30, "bbox": [value, 2, 3, 4]}
+    with FakeFaces(faces=[face]) as fake, pytest.raises(AgeUnavailable, match="malformed bbox"):
+        HttpAgeEstimator(fake.url).read(b"x")
+    person = {"age_estimate_years": 30, "bbox": [1, 2, value, 4]}
+    with FakeFaces(people=[person]) as fake, pytest.raises(AgeUnavailable, match="malformed bbox"):
+        HttpAgeEstimator(fake.url).read(b"x")
+
+
+def test_a_slow_drip_answer_stops_at_the_deadline() -> None:
+    # Every byte comes well inside the socket timeout, so only a total deadline stops the read.
+    with FakeFaces(faces=[{"age_estimate_years": 30, "bbox": [1, 2, 3, 4]}], drip=0.05) as fake:
+        started = time.monotonic()
+        with pytest.raises(AgeUnavailable, match="deadline"):
+            HttpAgeEstimator(fake.url, timeout=0.5).read(b"x")
+        assert time.monotonic() - started < 2.0
 
 
 @pytest.mark.parametrize("check", [[], ["ok"], {"ok": True}, 1])
