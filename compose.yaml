@@ -12,30 +12,49 @@ services:
     restart: unless-stopped
     ports:
       - "${DARKROOM_PUBLISH:-127.0.0.1:8106}:8106"
+    # What argus-iris's directory reads to find this service (argus-cortex's service labels).
+    labels:
+      argus.peer: darkroom
+      argus.service: argus-darkroom
+      argus.health: /health
+      argus.port: "8106"
     environment:
-      ARGUS_DARKROOM_SINGGUARD_URL: ${SINGGUARD_URL:?set SINGGUARD_URL in .env - darkroom never runs unguarded}
-      ARGUS_DARKROOM_COMFYUI_URL: ${COMFYUI_URL:-http://host.docker.internal:8188}
-      ARGUS_DARKROOM_NUDENET_URL: ${NUDENET_URL:-}
+      # Each backend: this repo's name in .env, then the suite-wide ARGUS_<PEER>_URL from .env or the shell. Left
+      # blank here, darkroom looks in the suite file (compose.suite.yaml). SingGuard has no default: with no URL
+      # from any of them the container starts closed, because darkroom never runs unguarded. Every generation and
+      # check answers 503, and `curl localhost:8106/health` (status "degraded", `guard_unconfigured`) says what to set.
+      ARGUS_DARKROOM_SINGGUARD_URL: ${SINGGUARD_URL:-${ARGUS_SINGGUARD_URL:-}}
+      ARGUS_DARKROOM_COMFYUI_URL: ${COMFYUI_URL:-${ARGUS_COMFYUI_URL:-http://host.docker.internal:8188}}
+      ARGUS_DARKROOM_NUDENET_URL: ${NUDENET_URL:-${ARGUS_NUDENET_URL:-}}
+      # No suite-wide name here: ARGUS_CURATOR_URL is read from the suite file only, and only as a fallback.
       ARGUS_DARKROOM_AGE_URL: ${AGE_URL:-}
+      # Curator's service token, sent on the age check's POST /faces (a write route on curator). Blank here, darkroom
+      # looks in the suite file. Never sent over plain http to a host not in ARGUS_PLAIN_HTTP_KEY_HOSTS.
+      ARGUS_CURATOR_API_TOKEN: ${ARGUS_CURATOR_API_TOKEN:-}
+      ARGUS_PLAIN_HTTP_KEY_HOSTS: ${ARGUS_PLAIN_HTTP_KEY_HOSTS:-}
       ARGUS_DARKROOM_MINOR_EXPOSED: ${MINOR_EXPOSED:-frame}
-      ARGUS_DARKROOM_OLLAMA_URL: ${OLLAMA_URL:-}
+      ARGUS_DARKROOM_OLLAMA_URL: ${OLLAMA_URL:-${ARGUS_OLLAMA_URL:-}}
       ARGUS_DARKROOM_OLLAMA_MODEL: ${OLLAMA_MODEL:-}
+      ARGUS_DARKROOM_PUPPET_URL: ${PUPPET_URL:-${ARGUS_PUPPET_URL:-}}
+      ARGUS_DARKROOM_POSE_CONTROLNET: ${POSE_CONTROLNET:-}
       ARGUS_DARKROOM_THINKING: ${THINKING:-cascade}
       ARGUS_DARKROOM_DEFAULT_CHECKPOINT: ${DEFAULT_CHECKPOINT:-sdxl}
       ARGUS_DARKROOM_ALLOW_NSFW: ${ALLOW_NSFW:-0}
       ARGUS_DARKROOM_DEVMODE: ${DEVMODE:-0}
       ARGUS_DARKROOM_READ_ONLY: ${READ_ONLY:-0}
       ARGUS_DARKROOM_CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
-      # GPU leases (gpu-tenant.yaml). Unset is no gating. With broker, argus-iris queues each render and expansion and
-      # may name the node to send it to; the fallback is used while iris is down. In this container `lease` orders
-      # darkroom's own runs only: no lock directory is shared with the host.
-      ARGUS_GPU_COORDINATOR: ${ARGUS_GPU_COORDINATOR:-none}
+      # GPU leases. Unset is no gating. With a broker URL, darkroom registers /app/gpu-tenant.yaml with argus-iris at
+      # startup, and iris queues each render and expansion and may name the node to send it to; the fallback is used
+      # while iris is down. In this container `lease` orders darkroom's own runs only: no lock directory is shared
+      # with the host. An explicit ARGUS_GPU_COORDINATOR in .env still wins (an .env copied from an older
+      # .env.example says `none` beside a placeholder broker URL: blank here, that URL would select the broker).
+      ARGUS_GPU_COORDINATOR: ${ARGUS_GPU_COORDINATOR:-}
       ARGUS_GPU_BROKER_URL: ${ARGUS_GPU_BROKER_URL:-}
       ARGUS_GPU_BROKER_TOKEN: ${ARGUS_GPU_BROKER_TOKEN:-}
       ARGUS_GPU_BROKER_FALLBACK: ${ARGUS_GPU_BROKER_FALLBACK:-lease}
-      ARGUS_GPU_TENANT_MANIFEST: ${ARGUS_GPU_TENANT_MANIFEST:-/app/gpu-tenant.yaml}
-      ARGUS_GPU_TENANT: ${ARGUS_GPU_TENANT:-}
       ARGUS_GPU_LEASE_TIMEOUT_S: ${ARGUS_GPU_LEASE_TIMEOUT_S:-}
+      # The argus.peer label, repeated: a process cannot read its own labels. /health reports it as `peer`.
+      ARGUS_PEER: darkroom
     volumes:
       - darkroom-data:/data
       - ${MODELS_ROOT:?set MODELS_ROOT in .env - the ComfyUI models folder}:/models:ro
@@ -43,7 +62,7 @@ services:
       # Reach services on the host (ComfyUI, SingGuard) the same way on Linux as on Docker Desktop.
       - "host.docker.internal:host-gateway"
 
-  safelight:
+  safelight:  # nosemgrep: service-peer-label  UI only: argus-safelight's Next.js demo UI, no ServiceHealth /health
     build:
       context: ${SAFELIGHT_CONTEXT:-../argus-safelight}
       args:

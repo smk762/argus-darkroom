@@ -6,16 +6,34 @@ canned answer for a harmless marker string, never from the content of a prompt o
 
 from __future__ import annotations
 
+import io
 import json
 import threading
+import time
 import urllib.parse
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from argus_cortex.moderation import policies as policy_table
+from PIL import Image
 
 # {"input", "input_role", "image_base64"?, "policy"?, "thinking"} -> (status, answer)
 Responder = Callable[[dict], tuple[int, dict]]
+
+
+def write_body(wfile, data: bytes, drip: float = 0.0) -> None:
+    """Send *data*, or with *drip* one byte at a time that many seconds apart: a server that is slow but never
+    idle long enough to trip a per-read socket timeout."""
+    if not drip:
+        wfile.write(data)
+        return
+    try:
+        for i in range(len(data)):
+            wfile.write(data[i : i + 1])
+            wfile.flush()
+            time.sleep(drip)
+    except OSError:  # the client gave up, which is what a test of a deadline wants
+        pass
 
 
 def safe_answer() -> dict:
@@ -154,39 +172,54 @@ class FakeFaces:
         faces: list[dict] | None = None,
         *,
         people: list[dict] | None = None,
-        people_check: str | None = None,
+        people_check: str | None = "ok",
         people_error: str | None = None,
+        omit_people: bool = False,
+        omit_people_check: bool = False,
         health: dict | bytes | None = None,
         status: int = 200,
         health_status: int = 200,
+        cut_short: bool = False,
+        drip: float = 0.0,
     ) -> None:
         self.faces = faces or []
+        self.drip = drip  # seconds between the bytes of every answer
+        self.cut_short = cut_short  # every answer stops halfway through the body it promised
         self.people = people
         self.people_check = people_check
         self.people_error = people_error
+        self.omit_people = omit_people  # send people_check without a people list (a malformed curator answer)
+        self.omit_people_check = omit_people_check  # both omitted: a curator that never ran the body pass
         self.health = health if health is not None else {"status": "ok", "faces": True, "mivolo": True}
         self.status = status
         self.health_status = health_status
         self.posts: list[bytes] = []
         self.paths: list[str] = []
+        self.authorizations: list[str | None] = []  # each POST's Authorization header, None when absent
+        self.get_authorizations: list[str | None] = []
+        self.gets = 0
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self) -> None:
+                fake.gets += 1
+                fake.get_authorizations.append(self.headers.get("Authorization"))
                 health = fake.health
                 data = health if isinstance(health, bytes) else json.dumps(health).encode()
                 self.send_response(fake.health_status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
-                self.wfile.write(data)
+                write_body(self.wfile, data[: len(data) // 2] if fake.cut_short else data, fake.drip)
 
             def do_POST(self) -> None:
                 fake.paths.append(self.path)
+                fake.authorizations.append(self.headers.get("Authorization"))
                 fake.posts.append(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
                 payload: dict = {"source": "mivolo", "faces": fake.faces}
-                if fake.people is not None or fake.people_check is not None:
-                    payload["people"] = fake.people or []
+                if not fake.omit_people:
+                    payload["people"] = fake.people if fake.people is not None else []
+                if not fake.omit_people_check:
                     payload["people_check"] = fake.people_check
                     payload["people_error"] = fake.people_error
                 data = json.dumps(payload).encode()
@@ -194,7 +227,7 @@ class FakeFaces:
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
-                self.wfile.write(data)
+                write_body(self.wfile, data[: len(data) // 2] if fake.cut_short else data, fake.drip)
 
             def log_message(self, *args: object) -> None:
                 pass
@@ -216,9 +249,12 @@ class FakeOllama:
     """``POST /api/chat``: answers with *reply* (a string, or a callable of the request body), and keeps every body."""
 
     def __init__(
-        self, reply: str | Callable[[dict], str] = "a cat, soft light, detailed fur", status: int = 200
+        self,
+        reply: str | Callable[[dict], str] = "a cat, soft light, detailed fur",
+        status: int = 200,
+        drip: float = 0.0,
     ) -> None:
-        self.reply, self.status = reply, status
+        self.reply, self.status, self.drip = reply, status, drip
         self.requests: list[dict] = []
         fake = self
 
@@ -232,7 +268,7 @@ class FakeOllama:
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
-                self.wfile.write(data)
+                write_body(self.wfile, data, fake.drip)
 
             def log_message(self, *args: object) -> None:
                 pass
@@ -265,6 +301,7 @@ class FakeIris:
         self.tenants: list[dict] = []
         self.leases: list[dict] = []
         self.releases: list[tuple[str, dict]] = []
+        self.unregistered: list[str] = []
         self.auth: list[str | None] = []
         self._polls: dict[str, int] = {}
         fake = self
@@ -322,6 +359,14 @@ class FakeIris:
                 else:
                     self._send(404, {"detail": "Not Found"})
 
+            def do_DELETE(self) -> None:
+                fake.auth.append(self.headers.get("Authorization"))
+                if fake.no_leases or not self.path.startswith("/tenants/"):
+                    self._send(404, {"detail": "Not Found"})
+                    return
+                fake.unregistered.append(self.path.removeprefix("/tenants/"))
+                self._send(200, {})
+
             def log_message(self, *args: object) -> None:
                 pass
 
@@ -330,6 +375,174 @@ class FakeIris:
         self._thread = threading.Thread(target=self._server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
 
     def __enter__(self) -> FakeIris:
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+
+
+def skeleton_png(size: tuple[int, int], dots: int = 6) -> bytes:
+    """A stand-in for puppet's drawing: black, with a few flat-colour squares. Nothing in it but colour."""
+    image = Image.new("RGB", size, (0, 0, 0))
+    for i in range(dots):
+        colour = (255, 40 * i, 255 - 40 * i)
+        x, y = (3 + 5 * i) % max(size[0] - 3, 1), (2 + 7 * i) % max(size[1] - 3, 1)
+        for dx in range(3):
+            for dy in range(3):
+                image.putpixel((min(x + dx, size[0] - 1), min(y + dy, size[1] - 1)), colour)
+    buf = io.BytesIO()
+    image.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def person(x: float = 10.0, primary: bool = False) -> dict:
+    """One person as puppet's ``PoseResult`` lists them: 133 (x, y, score) points. The numbers mean nothing."""
+    return {
+        "bbox": [x, 1.0, 20.0, 30.0],
+        "det_score": 0.9,
+        "primary": primary,
+        "keypoints": [[x + i * 0.1, 2.0 + i * 0.2, 0.9] for i in range(133)],
+        "part_scores": {"body": 0.9, "feet": 0.9, "face": 0.9, "left_hand": 0.9, "right_hand": 0.9},
+    }
+
+
+class FakePuppet:
+    """argus-puppet's ``GET /health``, ``POST /pose``, ``POST /render`` and ``POST /adherence``, on a real socket.
+
+    ``/pose`` answers a ``PoseResult`` for the posted image with *people* (or ``people_of(image)``); ``/render``
+    answers *drawing* (bytes), or a stand-in skeleton of the canvas the request asks for; ``/adherence`` answers
+    *adherence_answer*, or a ``PoseAdherence`` saying every target person is held. Every call is kept in order
+    (``calls``), with the bodies (``posed``: the images; ``renders`` and ``adherences``: the JSON).
+    """
+
+    DETECTOR = {"name": "yolox_m", "sha256": "a" * 64, "license": "Apache-2.0", "bytes": 1}
+    POSE = {"name": "dwpose-l-384x288", "sha256": "b" * 64, "license": "Apache-2.0", "bytes": 1}
+
+    def __init__(self, people: list[dict] | None = None) -> None:
+        self.people = [person(primary=True)] if people is None else people
+        self.drawing: bytes | None = None
+        self.pose_status = 200
+        self.render_status = 200
+        self.adherence_status = 200
+        self.adherence_answer: object | None = None  # sent instead of the default PoseAdherence when set
+        self.adherences: list[dict] = []
+        self.people_of: Callable[[bytes], list[dict]] | None = None  # the people /pose finds, by image
+        self.pose_answer: object | None = None  # sent instead of the PoseResult when set
+        self.frame: tuple[int, int] | None = None  # the size /pose reports; default: the posted image's
+        self.redirect_to: str | None = None
+        self.calls: list[str] = []
+        self.posed: list[bytes] = []
+        self.renders: list[dict] = []
+        self.headers: list[dict[str, str]] = []
+        self.on_call: Callable[[str], None] | None = None
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def _send(self, status: int, data: bytes, content_type: str = "application/json") -> None:
+                self.send_response(status)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(data)))
+                if fake.redirect_to and 300 <= status < 400:
+                    self.send_header("Location", fake.redirect_to)
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self) -> None:
+                fake.calls.append("GET " + self.path)
+                self._send(200, b'{"status": "ok"}')
+
+            def do_POST(self) -> None:
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                path = urllib.parse.urlsplit(self.path).path
+                fake.calls.append("POST " + path)
+                fake.headers.append({k.lower(): v for k, v in self.headers.items()})
+                if fake.on_call:
+                    fake.on_call(path)
+                if fake.redirect_to:
+                    self._send(307, b"")
+                elif path == "/pose":
+                    fake.posed.append(body)
+                    if fake.pose_status != 200:
+                        self._send(fake.pose_status, b'{"detail": "no"}')
+                        return
+                    width, height = fake.frame or Image.open(io.BytesIO(body)).size
+                    answer = (
+                        fake.pose_answer
+                        if fake.pose_answer is not None
+                        else {
+                            "puppet_version": "1.3",
+                            "image": "pose.png",
+                            "image_sha256": "c" * 64,
+                            "width": width,
+                            "height": height,
+                            "layout": "coco_wholebody_133",
+                            "people": (people := fake.people_of(body) if fake.people_of else fake.people),
+                            "primary": next((i for i, p in enumerate(people) if p.get("primary")), None),
+                            "estimator": {
+                                "name": "topdown",
+                                "layout": "coco_wholebody_133",
+                                "detector": fake.DETECTOR,
+                                "pose": fake.POSE,
+                                "provider": "CPUExecutionProvider",
+                                "package_version": "0.4.0",
+                                "det_threshold": 0.5,
+                                "nms_iou": 0.45,
+                            },
+                        }
+                    )
+                    self._send(200, json.dumps(answer).encode())
+                elif path == "/render":
+                    request = json.loads(body)
+                    fake.renders.append(request)
+                    if fake.render_status != 200:
+                        self._send(fake.render_status, b'{"detail": "no"}')
+                        return
+                    options = request["options"]
+                    drawing = (
+                        fake.drawing
+                        if fake.drawing is not None
+                        else skeleton_png((options["width"], options["height"]))
+                    )
+                    self._send(200, drawing, "image/png")
+                elif path == "/adherence":
+                    request = json.loads(body)
+                    fake.adherences.append(request)
+                    if fake.adherence_status != 200:
+                        self._send(fake.adherence_status, b'{"detail": "no"}')
+                        return
+                    n = len(request["target"]["keypoints"])
+                    answer = fake.adherence_answer if fake.adherence_answer is not None else {
+                        "puppet_version": "1.4",
+                        "adheres": True,
+                        "threshold": request.get("threshold", 0.25),
+                        "primary_only": False,
+                        "target_people": n,
+                        "output_people": len(request["output"]["keypoints"]),
+                        "comparable": n,
+                        "matched": n,
+                        "close": n,
+                        "distance": 0.05,
+                        "mean_distance": 0.05,
+                        "matches": [
+                            {"target": i, "output": i, "distance": 0.05, "mirrored_distance": 0.6, "shared_joints": 17,
+                             "close": True, "mirrored": False, "unusable_reason": None}
+                            for i in range(n)
+                        ],
+                    }  # fmt: skip
+                    self._send(200, json.dumps(answer).encode())
+                else:
+                    self._send(404, b"{}")
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self._server.server_address[1]}"
+        self._thread = threading.Thread(target=self._server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+
+    def __enter__(self) -> FakePuppet:
         self._thread.start()
         return self
 

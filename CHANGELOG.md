@@ -7,6 +7,159 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**For operators.** Existing configuration keeps working: every variable darkroom read before still wins. What can
+change on a host is listed under "Behaviour changes" below.
+
+### Added
+
+- **Pose input** (argus-puppet#1, phase 4): a request's `pose` steers a text-to-image generation into a body pose,
+  through a pose ControlNet. The pose is given as a photo (`data_base64`: darkroom extracts it) or as keypoints
+  (`keypoints`, `width`, `height`, optional `source_sha256`: darkroom enforces the pose it is given), exactly one;
+  with `controlnet`, `strength`, `body`, `hands`, `face`, `primary_only` and `fit`.
+  A photo is an input image like any other: after the text pre-flight it gets every check an output gets and goes on
+  only when it passes (`refused`, `pose image: <reason>` otherwise); then argus-puppet reads the people's keypoints
+  from it. Keypoints are numbers with nothing to scan, and the output is judged as usual. Either way argus-puppet
+  draws the keypoints in the OpenPose convention at the generation's size, and that drawing is all ComfyUI gets. A
+  request cannot send a control image. Darkroom checks puppet's answers (133 finite points per person in the photo's
+  frame; a PNG of the generation's size with at most 256 colours) and a pose that cannot be read or drawn is a
+  `failed` record (`pose: <why>`), never a render without it. Neither a photo nor the drawing is written.
+  - Templates: `<family>[+lora<N>]+pose.json`, with `$pose_image`, `$controlnet` and `$pose_strength`; examples
+    `sdxl+pose` and `sdxl+lora1+pose`. No new ComfyUI node: the drawing uses `DarkroomLoadImageBase64`.
+  - Settings: `ARGUS_DARKROOM_PUPPET_URL` (then the suite-wide `ARGUS_PUPPET_URL`) and
+    `ARGUS_DARKROOM_POSE_CONTROLNET` (a file under the models root's `controlnet/`); compose's `.env` takes
+    `PUPPET_URL` and `POSE_CONTROLNET`. Without a puppet URL a request with a `pose` is a 400.
+  - Record (`record_version` stays `1.0`; fields are only added): `request.pose` (`source`: `photo` or `keypoints`; a photo's hashes; the ControlNet
+    as `{name, sha256}`, the options, `people` with every keypoint that was drawn, puppet's `estimator`, and the
+    drawing's `control` hash and size) and `guard.pose_input` (a photo's scan; null for keypoints).
+  - API: SSE events `pose_scan` and `pose`; `/health` gains `pose_available`, `backends.puppet` and an informational
+    `puppet` check (it never degrades the status); `/models` gains `controlnets`, `default_pose_controlnet` and each
+    checkpoint's `pose_lora_counts`; a workflow's `mode` may be `pose`.
+- **A pose with an input image, and in a region** (argus-puppet#1): `pose` now goes with `init_image`, with or
+  without a mask, so a figure can be inpainted into part of a picture in a chosen pose. Templates:
+  `<family>[+lora<N>]+img2img+pose.json` and `+inpaint+pose.json` (examples for `sdxl`), with a loader of its own for
+  `$pose_image`; a workflow's `mode` may be `img2img+pose` or `inpaint+pose`, and `/models` gains
+  `img2img_pose_lora_counts` and `inpaint_pose_lora_counts`. New `pose.area` (`{x, y, width, height}`, in the
+  generation's pixels): the skeleton is fitted into it and the rest of the control image is black. The record's
+  `request.pose.area` keeps it. The input image is scanned before anything is drawn.
+- **Pose adherence** (argus-puppet#1): after a pose image is released (`passed` or `review`), argus-puppet reads the
+  pose in it and compares it with the pose that was drawn (`POST /adherence`, argus-puppet wire 1.4), and the record
+  gains `pose_adherence`: `adheres`, `threshold`, `distance`, per-person `matches` (with `mirrored` for a figure that
+  came out flipped), the estimator, or an `error` when the check could not run. A measurement, never a verdict: no
+  outcome changes, and an image that is not released is sent nowhere. `pose.verify` (default true) turns it off;
+  `pose.verify_threshold` sets the distance. New SSE event `pose_adherence`, just before `complete`.
+- **Suite-wide backend URLs** (argus-cortex 0.16 `peers`, argus-cortex#209). Each backend is found by darkroom's own
+  variable, then the suite-wide one: `ARGUS_DARKROOM_SINGGUARD_URL` then `ARGUS_SINGGUARD_URL`, and likewise
+  `ARGUS_NUDENET_URL`, `ARGUS_COMFYUI_URL` and `ARGUS_OLLAMA_URL`. Each is read from the environment, then from the
+  suite file (`~/.config/argus/suite.env`, mode 600; `/etc/argus/suite.env` in a container). Compose's `.env` takes
+  either name.
+- **`GET /health` is the suite's `ServiceHealth`** (argus-cortex#212): `service`, `version`, `status`, `started_at`,
+  `wire` (`record_version`), `checks`, `read_only`, `peer`, `build`, `service_version`. Every field it had is still
+  there with the same meaning (`backends`, `age_unavailable`, `minor_exposed`, `policies`, `default_policy`,
+  `thinking`, `nsfw_allowed`, `sfw_available`, `nudenet_detector`, `expansion_enabled`, `workflow_loaded`,
+  `workflows`, `devmode`, `read_only`, `demo`, `generating`, `gpu`), and it still answers 200. `status` is `degraded`
+  when ComfyUI, SingGuard, a configured NudeNet or a configured remote age check does not answer; a configured
+  Ollama is reported and never degrades. Backends are probed on every request, as before. `GET /health?checks=0`
+  probes nothing and repeats what the last full answer found (all false before one).
+- Compose labels for argus-iris's directory: `argus.peer: darkroom`, `argus.service: argus-darkroom`,
+  `argus.health: /health`, `argus.port: "8106"`, and `ARGUS_PEER=darkroom` so `/health` reports it.
+  The `safelight` UI container is marked not a peer (`# nosemgrep: service-peer-label`), for argus-ci's
+  `service-peer-label` rule.
+- `compose.suite.yaml`, an opt-in override that mounts the suite file read-only at `/etc/argus/suite.env`
+  (`COMPOSE_FILE=compose.yaml:compose.suite.yaml`). Known limit (argus-cortex#218): the image runs as an unprivileged
+  user, so today the mounted file must be owned by root.
+
+### Behaviour changes
+
+- **The in-process age check needs the body pass** (the `[age]` extra). A curator result whose body pass never ran
+  (`people_check` unset: no body detector) is now no check, as it already was over HTTP: a faceless minor would go
+  unread. Such an image records its age as unavailable instead of "checked, no minor".
+- **The age check sends curator's service token** (argus-cortex 0.20, ADR-0012). Curator now refuses a write without
+  its token, and `POST /faces?body=true` is one: with `ARGUS_CURATOR_API_TOKEN` set on curator, darkroom's age check
+  answered 401 and every image went unchecked for age (`age.failed`). The post now carries
+  `Authorization: Bearer <ARGUS_CURATOR_API_TOKEN>`, read from the environment, then the suite file, through cortex's
+  `peers.peer_auth_headers`; `GET /health` sends none. A 401 or 503 from curator now names the variable. Compose
+  passes `ARGUS_CURATOR_API_TOKEN` and `ARGUS_PLAIN_HTTP_KEY_HOSTS` through.
+- **No token goes over plain `http://` to a host nobody listed** (argus-cortex 0.20). The curator token, and now the
+  GPU broker's `ARGUS_GPU_BROKER_TOKEN` too, are kept back from an `http://` host that is neither loopback nor in
+  `ARGUS_PLAIN_HTTP_KEY_HOSTS`, with a warning naming the host. **Upgrading:** compose's default
+  `AGE_URL=http://host.docker.internal:8101` and a broker reached as `http://<IP>:8120` need their host in
+  `ARGUS_PLAIN_HTTP_KEY_HOSTS`, or https.
+- **The mounted suite file must be `root:argus` mode 640** (argus-cortex ADR-0011): cortex 0.20 refuses a root-owned
+  file other users can read in any other group. `compose.suite.yaml` adds the container to gid 8120 to read it.
+
+- **With no SingGuard URL the server starts closed instead of exiting** (#79). Under compose's
+  `restart: unless-stopped` the exit was a restart loop with the reason only in the container's log. Now, when the
+  URL is unset everywhere, `off`, or malformed, `argus-darkroom serve` stays up with no engine and no backend
+  client, logs one error naming the variables to set, and:
+  - `GET /health` answers 200 with `status: "degraded"`, a failed required `singguard` check ("SingGuard is not
+    configured: ...") and two new fields, `guard_configured: false` and `guard_unconfigured` (the reason; variable
+    names only, never a value). `guard_configured` is `true` on a guarded server. Every other field is still there,
+    with `backends` all false.
+  - `POST /generate/stream`, `POST /preflight`, `POST /depth/{id}`, `GET /models`, `GET /policies`, `POST /purge`,
+    `POST /purge/{id}` and any path the server does not have answer **503** `{"detail": "SingGuard is not
+    configured: ... Set ARGUS_DARKROOM_SINGGUARD_URL ... or the suite-wide ARGUS_SINGGUARD_URL ..."}`. The stream
+    route answers before any event. Nothing reaches ComfyUI, Ollama, NudeNet or the age check.
+  - What was already judged and released can still be read and removed: `GET /records`, `GET /record/{id}`,
+    `GET /image/{id}`, `GET /depth/{id}`, `GET /archive` and `DELETE /record/{id}`.
+
+  Darkroom still never runs unguarded: fix the variable and restart. The CLI's `generate` and `preflight` still exit
+  1 at once, and any other configuration error (a malformed NudeNet URL, an unknown policy) still stops the server
+  starting. A SingGuard that is configured but unreachable behaves as before.
+- **A suite-wide URL now reaches darkroom when its own variable is unset or blank.** With `ARGUS_NUDENET_URL` set
+  for the host, a darkroom with no `NUDENET_URL` reaches NudeNet: SFW generation becomes available (gated on it),
+  and NSFW-policy images get their exposure score, blur decision and the minor-exposed rule. With
+  `ARGUS_SINGGUARD_URL` set, darkroom starts without `SINGGUARD_URL`. `ARGUS_COMFYUI_URL` replaces the default
+  ComfyUI, and `ARGUS_OLLAMA_URL` with `OLLAMA_MODEL` set turns prompt expansion on.
+- **The age check falls back to the suite-wide curator** (`ARGUS_CURATOR_URL`) only when `AGE_URL` is empty and the
+  in-process `[age]` extra cannot run. It can turn the age check on where there was none; it never replaces
+  `AGE_URL` or a working in-process estimator.
+- **A malformed backend URL stops darkroom starting**, naming the variable and never the value. It used to start,
+  and every call to that backend failed (a failed check, so nothing got through unchecked, but the cause was only in
+  the log). A URL must be absolute `http(s)` with a host and no query or fragment. This includes a suite-wide
+  `ARGUS_CURATOR_URL` that is a browser path prefix (`/api/curator`), as studio and halo use the name
+  (argus-cortex#209): set `ARGUS_DARKROOM_AGE_URL` (a URL, or `off`) where that name is in darkroom's environment.
+- **`off` (or `none`) in a backend variable means "not configured"**, whatever the suite-wide name says. It never
+  passes anything unchecked: `SINGGUARD_URL=off` leaves the server closed (see above), `NUDENET_URL=off` refuses SFW generation,
+  `COMFYUI_URL=off` is a configuration error, and `AGE_URL=off` leaves the in-process extra in charge.
+- **Compose no longer stops at `SINGGUARD_URL` being unset**: it may come from `ARGUS_SINGGUARD_URL` or the mounted
+  suite file. With none of them, the container starts closed (see above): "darkroom never runs unguarded" is now
+  held by darkroom itself and not by compose.
+- The age check's health probe asks curator for `GET /health?checks=0`.
+- The age check's health probe trusts `faces` / `mivolo` only from a 2xx answer. Any HTTP error is "unavailable",
+  naming the status; a 4xx whose body said `faces: true` used to count as available.
+- An answer over 1 MiB from curator (`/health`, `/faces`) or from Ollama (`/api/chat`) is refused instead of read
+  into memory: the age check is then unavailable (`age: null`, nothing deleted for it) and the expansion fails.
+- `GET /health` is no longer in `/openapi.json` (cortex's route is registered outside the schema).
+- `.env.example` drops `ARGUS_GPU_BROKER_FALLBACK` (compose still defaults it to `lease`).
+
+### Changed
+
+- The release workflow tags an image `latest` only when its tag is the newest final release: a pushed pre-release, or
+  a backport pushed after a newer release, no longer moves `latest`. Only the two PyPI jobs hold `id-token: write`,
+  and the image is built from the commit its revision label names, not from the tag's name.
+- `uv.lock` is committed and CI checks it against `pyproject.toml` (`uv lock --check`). Installs still take the
+  pyproject ranges; after changing a dependency, run `uv lock` and commit the file.
+- CI calls argus-ci at its `v1.0.0` release, pinned by commit SHA, instead of the moving `@v1` tag; Dependabot proposes each later argus-ci release as a PR.
+- argus-cortex is pinned `>=0.20.0,<0.21`, and argus-curator, in the `age` and `dev` extras, `>=0.26,<0.27`: curator
+  0.25 caps cortex below 0.19, so this needs the curator release on cortex 0.20.
+
+- **`ARGUS_GPU_BROKER_URL` and `ARGUS_GPU_BROKER_TOKEN` are all the GPU broker needs** (argus-cortex 0.15,
+  argus-cortex#204, argus-iris#47). The URL alone selects argus-iris; the tenant and kind defaults come from
+  `gpu-tenant.yaml`, which the image ships at `/app/gpu-tenant.yaml`, where cortex looks for it.
+  `ARGUS_GPU_COORDINATOR`, `ARGUS_GPU_TENANT_MANIFEST` and `ARGUS_GPU_TENANT` are gone from `.env.example`, and the
+  last two from compose; `.env.example` leaves the URL empty, so a copy of it gates nothing. An explicit
+  `ARGUS_GPU_COORDINATOR` still wins: compose passes it through blank, so an `.env` copied from an older example
+  (`none` beside a placeholder broker URL) keeps running ungated.
+- **The server registers with iris at startup** (`argus_cortex.gpu.aregistered` in its lifespan), keeps it
+  registered, and signs off at shutdown, so the broker knows darkroom's kinds before its first lease. It never holds
+  up startup, and does nothing without a broker URL.
+- argus-cortex is pinned `>=0.15,<0.16`, and argus-curator, in the `age` and `dev` extras, `>=0.23,<0.24`: curator
+  0.22 caps cortex below 0.15, so this needs the curator release on cortex 0.15.
+- Record ids are checked by argus-cortex's `fs.safe_name` (ai-code-auditor#60), with darkroom's own pattern (32
+  lowercase hex characters) in place of its default, so the check is exactly as strict as before. argus-cortex is
+  pinned `>=0.14,<0.15`, and argus-curator, in the `age` and `dev` extras, `>=0.22,<0.23`, the curator
+  release on cortex 0.14.
+
 ## [0.3.0] - 2026-11-19
 
 ### Added
@@ -74,18 +227,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- argus-cortex `>=0.7,<0.8` for `NudeNetClient.info()`, and argus-curator `>=0.17,<0.18`, the first curator on
-  cortex 0.7 (#54).
-- argus-cortex `>=0.6,<0.7`, with the `[remote]` (broker client) and `[yaml]` (manifest) extras.
-- argus-curator `>=0.16,<0.17` for the `[age]` extra and the tests: 0.16 is the first curator on cortex 0.6
-  (argus-curator#157). Curator 0.15 and later carry more face measurements; darkroom reads only the age estimates and
-  boxes, so nothing else changes.
+- argus-cortex `>=0.7,<0.8`, with the `[remote]` (broker client) and `[yaml]` (manifest) extras, for
+  `NudeNetClient.info()`; and argus-curator `>=0.17,<0.18`, the first curator on cortex 0.7, for the `[age]` extra and
+  the tests (#54). This release went through cortex 0.6 and curator 0.16 (argus-curator#157) on the way; neither
+  shipped. Curator 0.15 and later carry more face measurements; darkroom reads only the age estimates and boxes, so
+  nothing else changes.
 - Record ids and workflow placeholder and file names are checked with `fullmatch` (argus-cortex's `fullmatch`
   codemod, ai-code-auditor#56), so they match the whole string: `$` also matches before a final newline, so an id
   followed by `\n` used to pass `valid_id`.
 
 ### Fixed
 
+- `GET /archive` leaves out a record deleted (`DELETE /record/{id}` or a purge) while the archive streams, instead of cutting the zip short after its 200. A removed image or depth map was already left out; the record file itself was not.
 - The spec said darkroom applied curator's `minor_exposed` rule; it applied the whole-frame rule. It now describes
   both rules and the default.
 - `overlap` places exposure only by the boxes of a NudeNet detector that names itself on `/health`. With one that does

@@ -93,6 +93,25 @@ def test_a_timeout_while_another_clients_job_runs_does_not_interrupt_it() -> Non
         assert fake.history == {}
 
 
+def test_the_fake_interrupts_only_the_running_prompt_as_comfyui_does() -> None:
+    # A pending prompt survives /interrupt in ComfyUI: only /queue {delete} drops it. A client that only
+    # interrupted a queued prompt would leak a generation, and the fake must let a test see that.
+    def interrupt(fake: FakeComfyUI, body: dict) -> None:
+        client(fake)._request("POST", "/interrupt", body)
+
+    with FakeComfyUI() as fake:
+        fake.busy_with, fake.queued = "someone-else", ["ours"]
+        interrupt(fake, {"prompt_id": "ours"})
+        assert fake.queued == ["ours"]  # pending behind another client's run: still queued
+        fake.busy_with, fake.queued = None, ["ours", "next"]
+        interrupt(fake, {"prompt_id": "next"})
+        assert fake.queued == ["ours", "next"]  # pending behind our running one: still queued
+        interrupt(fake, {"prompt_id": "ours"})
+        assert fake.queued == ["next"]
+        interrupt(fake, {})
+        assert fake.queued == []  # a bare /interrupt stops whatever runs
+
+
 def test_a_dropped_websocket_stops_the_prompt_it_can_no_longer_hear() -> None:
     def drop(fake, pid, graph):
         for conn in list(fake._conns.values()):
@@ -105,6 +124,42 @@ def test_a_dropped_websocket_stops_the_prompt_it_can_no_longer_hear() -> None:
         assert len(fake.interrupted) == 1
         assert fake.interrupts == [{"prompt_id": fake.interrupted[0]}]
         assert fake.history == {}
+
+
+def test_a_progress_callback_that_raises_stops_the_prompt() -> None:
+    # The caller gave up mid-run (a cancel, a client that went away). The prompt must not keep the shared GPU.
+    class Cancelled(Exception):
+        pass
+
+    def cancel(value: int, total: int) -> None:
+        raise Cancelled
+
+    script = scripted(
+        lambda pid: event("executing", node="3", prompt_id=pid),
+        lambda pid: event("progress", value=1, max=2, node="3", prompt_id=pid),
+    )
+    with FakeComfyUI(script) as fake:
+        with pytest.raises(Cancelled):
+            client(fake).render(GRAPH, "9", on_progress=cancel)
+        assert len(fake.interrupted) == 1
+        assert fake.interrupts == [{"prompt_id": fake.interrupted[0]}]
+        assert fake.history == {}
+
+
+def test_json_frames_that_are_not_events_are_skipped() -> None:
+    script = scripted(
+        [1, 2],
+        "text",
+        None,
+        {"type": "executing", "data": "9"},
+        {"type": "progress", "data": [1, 2]},
+        lambda pid: event("executing", node="9", prompt_id=pid),
+        IMAGE_HEADER + grey_png(),
+        lambda pid: event("executing", node=None, prompt_id=pid),
+    )
+    with FakeComfyUI(script) as fake:
+        assert client(fake).render(GRAPH, "9").image == fake.png
+        assert fake.interrupted == []
 
 
 @pytest.mark.parametrize(
@@ -148,6 +203,30 @@ def test_another_clients_messages_are_ignored() -> None:
         assert client(fake).render(GRAPH, "9").image == fake.png
 
 
+@pytest.mark.parametrize(
+    "stray",
+    [
+        event("executing", node=None),  # would end our run early, before its image
+        event("execution_error", node_type="KSampler", exception_message="someone else's OOM"),
+        event("execution_interrupted"),
+    ],
+)
+def test_run_events_that_name_no_prompt_are_not_ours(stray) -> None:
+    # ComfyUI broadcasts a run's events to every client when that prompt was queued without a client id.
+    seen: list[tuple[int, int]] = []
+    script = scripted(
+        stray,
+        event("progress", value=7, max=9),
+        lambda pid: event("executing", node="9", prompt_id=pid),
+        IMAGE_HEADER + grey_png(),
+        lambda pid: event("progress", value=1, max=1, prompt_id=pid),
+        lambda pid: event("executing", node=None, prompt_id=pid),
+    )
+    with FakeComfyUI(script) as fake:
+        assert client(fake).render(GRAPH, "9", on_progress=lambda s, n: seen.append((s, n))).image == fake.png
+    assert seen == [(1, 1)]
+
+
 def test_unreachable_comfyui_is_a_generation_error() -> None:
     with pytest.raises(GenerationError):
         ComfyUIClient("http://127.0.0.1:1", http_timeout=1).render(GRAPH, "9")
@@ -170,3 +249,10 @@ def test_the_websocket_url_is_derived_from_the_base_url() -> None:
     assert ComfyUIClient("https://host/comfy/").ws_url == "wss://host/comfy/ws"
     with pytest.raises(ValueError):
         ComfyUIClient("host:8188")
+
+
+def test_request_refuses_a_non_http_scheme() -> None:
+    client = ComfyUIClient("http://host:8188")
+    client.base_url = "file:///tmp"
+    with pytest.raises(GenerationError, match="non-http"):
+        client._request("GET", "/system_stats")

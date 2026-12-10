@@ -41,6 +41,8 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 DEFAULT_TIMEOUT = 600.0  # one generation, from submit to image
 HTTP_TIMEOUT = 30.0
 RECV_POLL = 5.0  # how long one websocket read waits before the deadline is re-checked
+# The events that move a run along or end it. Each is acted on only when it names our prompt.
+_RUN_EVENTS = frozenset({"executing", "progress", "execution_error", "execution_interrupted"})
 
 
 class GenerationError(RuntimeError):
@@ -86,9 +88,11 @@ class ComfyUIClient:
 
     def _request(self, method: str, path: str, body: object | None = None) -> object:
         data = None if body is None else json.dumps(body).encode()
-        req = urllib.request.Request(
-            self.base_url + path, data=data, method=method, headers={"Content-Type": "application/json"}
-        )
+        url = self.base_url + path
+        # The constructor checks the base URL. This is the function that builds the request.
+        if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
+            raise GenerationError(f"refusing a non-http(s) URL: {url!r}")
+        req = urllib.request.Request(url, data=data, method=method, headers={"Content-Type": "application/json"})
         try:
             with _OPENER.open(req, timeout=self.http_timeout) as resp:
                 raw = resp.read()
@@ -165,7 +169,14 @@ class ComfyUIClient:
 
         ComfyUI is shared: a bare ``/interrupt`` stops whatever is running, which may be another client's job (ours
         still queued behind it, or just finished). So it is sent only when ``/queue`` shows ours running, and names
-        the prompt, which a ComfyUI that knows ``prompt_id`` also checks.
+        the prompt.
+
+        **A race this cannot close.** A ComfyUI that reads ``prompt_id`` from the body stops that prompt or nothing.
+        An older one ignores the body and stops whatever is running when the request lands: if ours finishes and
+        another client's job starts between the ``/queue`` read just before and the ``/interrupt``, that job is
+        stopped. ComfyUI has no way to ask which kind it is, and no atomic "stop this prompt if it is running", so
+        the window is kept to those two requests and accepted. The other choice, never interrupting, leaves a
+        prompt nobody will collect holding the shared GPU for its whole run.
         """
         try:
             self._request("POST", "/queue", {"delete": [prompt_id]})
@@ -189,8 +200,8 @@ class ComfyUIClient:
     def render(self, graph: dict, save_node_id: str, on_progress: Progress | None = None) -> RenderResult:
         """Run *graph* and return the PNG sent by node *save_node_id*, held in memory only.
 
-        The prompt is deleted from ComfyUI's history whether the run succeeds or not. Raises
-        :class:`GenerationError`.
+        The prompt is deleted from ComfyUI's history whether the run succeeds or not, and stopped if the run ends
+        while it may still be queued or running. Raises :class:`GenerationError`.
         """
         client_id = CLIENT_PREFIX + secrets.token_hex(8)
         deadline = time.monotonic() + self.timeout
@@ -214,6 +225,12 @@ class ComfyUIClient:
             raise GenerationError(f"ComfyUI websocket failed: {exc}") from exc
         except GenerationError:
             if prompt_id is not None and time.monotonic() >= deadline:
+                self.interrupt(prompt_id)
+            raise
+        except BaseException:
+            # Anything else that ends the read early (the caller's on_progress raising, Ctrl-C): nobody is left to
+            # take the image, and with its history deleted below the prompt would hold the GPU unseen.
+            if prompt_id is not None:
                 self.interrupt(prompt_id)
             raise
         finally:
@@ -253,9 +270,16 @@ class ComfyUIClient:
                 event = json.loads(message)
             except ValueError:
                 continue
+            if not isinstance(event, dict):
+                continue  # JSON, but not an event
             kind, data = event.get("type"), event.get("data") or {}
-            if data.get("prompt_id") not in (None, prompt_id):
-                continue  # another client's run
+            if not isinstance(data, dict):
+                continue
+            if kind in _RUN_EVENTS and data.get("prompt_id") != prompt_id:
+                # Another client's run, or an event that does not say whose it is. ComfyUI broadcasts a run's
+                # events to every client when that prompt was queued without a client id, and every ComfyUI this
+                # client supports names the prompt on these four, so one without a prompt_id is never ours.
+                continue
             if kind == "executing":
                 current = data.get("node")
                 if current is None:

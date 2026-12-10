@@ -12,15 +12,18 @@ from dataclasses import replace
 
 import pytest
 from argus_cortex.moderation import policies as policy_table
+from argus_cortex.service import ServiceHealth
 from fake_comfyui import FakeComfyUI, event, grey_png
-from fakes import FakeFaces, safe_answer, unsafe_answer
+from fakes import FakeFaces, FakeNudeNet, safe_answer, unsafe_answer
 from PIL import Image
 from rig import EXAMPLES, ILLEGAL_A, SAMPLING, Rig, answers, is_image_scan
 from starlette.testclient import TestClient
 
+from argus_darkroom import __version__
 from argus_darkroom.comfyui import ComfyUIClient
 from argus_darkroom.config import ConfigError, Settings
 from argus_darkroom.modelfiles import ModelLibrary, pick_default
+from argus_darkroom.models import RECORD_VERSION
 from argus_darkroom.prompt import frame
 from argus_darkroom.server import create_app
 from argus_darkroom.server.app import POLICY_SUMMARIES
@@ -65,16 +68,28 @@ def generate(c: TestClient, body: dict | None = None) -> dict:
 # --- start up and info ---------------------------------------------------------------------------------
 
 
-def test_an_empty_singguard_url_stops_the_server_starting(monkeypatch) -> None:
+def test_an_empty_singguard_url_builds_no_engine(monkeypatch, tmp_path) -> None:
+    """No settings, so no engine. The server starts closed instead (tests/test_unguarded.py)."""
     monkeypatch.delenv("ARGUS_DARKROOM_SINGGUARD_URL", raising=False)
+    monkeypatch.setenv("ARGUS_DARKROOM_OUTPUT_ROOT", str(tmp_path))
     with pytest.raises(ConfigError, match="unguarded"):
-        create_app()
+        Settings.from_env()
+    with pytest.raises(ConfigError, match="unguarded"):
+        Settings(singguard_url="")
+    assert create_app().state.engine is None
 
 
 def test_health(rig) -> None:
     body = client(rig).get("/health").json()
     # configured and answering; an unconfigured Ollama is simply not up. `age` is whether the age check can run.
-    assert body["backends"] == {"comfyui": True, "singguard": True, "nudenet": True, "ollama": False, "age": False}
+    assert body["backends"] == {
+        "comfyui": True,
+        "singguard": True,
+        "nudenet": True,
+        "ollama": False,
+        "puppet": False,
+        "age": False,
+    }
     assert body["default_policy"] == "default" and body["thinking"] == "cascade" and body["generating"] is False
     assert body["nsfw_allowed"] is False and body["devmode"] is False and body["sfw_available"] is True
     assert body["read_only"] is False
@@ -82,6 +97,76 @@ def test_health(rig) -> None:
     assert body["policies"] == list(policy_table.POLICIES)
     assert body["age_unavailable"]
     assert "127.0.0.1" not in json.dumps(body)  # whether each answers, never where
+
+
+OLD_HEALTH_FIELDS = {  # what /health carried before the suite contract: safelight, mint and iris read them
+    "version", "backends", "age_unavailable", "minor_exposed", "policies", "default_policy", "thinking",
+    "nsfw_allowed", "sfw_available", "nudenet_detector", "expansion_enabled", "workflow_loaded", "workflows",
+    "devmode", "read_only", "demo", "generating", "gpu",
+}  # fmt: skip
+
+
+def test_health_is_a_service_health_that_keeps_every_field_it_had(rig) -> None:
+    response = client(rig).get("/health")
+    body = response.json()
+    assert response.status_code == 200
+    assert set(body) >= OLD_HEALTH_FIELDS
+    health = ServiceHealth.model_validate(body)
+    assert (health.service, health.version, health.status) == ("argus-darkroom", __version__, "ok")
+    assert health.wire == {"record_version": RECORD_VERSION}
+    assert health.read_only is False
+    # A check per configured backend. Ollama is not configured, and the age check has no remote estimator here.
+    assert {name: check.ok for name, check in health.checks.items()} == {
+        "comfyui": True,
+        "singguard": True,
+        "nudenet": True,
+    }
+    assert body["gpu"] == {"coordinator": "none", "in_flight": 0, "limit": 1}
+    assert "127.0.0.1" not in json.dumps(body)
+
+
+def test_health_is_degraded_not_an_error_when_a_guard_backend_is_down(rig) -> None:
+    with FakeFaces(health={"faces": False}) as fake:
+        c = client(rig, nudenet_url="http://127.0.0.1:1", ollama_url="http://127.0.0.1:1", age_url=fake.url)
+        response = c.get("/health")
+    body = response.json()
+    assert response.status_code == 200  # callers read the body; a failed dependency is not a failed route
+    assert body["status"] == "degraded"
+    assert body["backends"] == {
+        "comfyui": True,
+        "singguard": True,
+        "nudenet": False,
+        "ollama": False,
+        "puppet": False,
+        "age": False,
+    }
+    assert body["checks"]["nudenet"]["ok"] is False and body["checks"]["nudenet"]["required"] is True
+    assert body["checks"]["age"] == body["checks"]["age"] | {"ok": False, "required": True}
+    assert body["checks"]["age"]["detail"] == body["age_unavailable"] == "curator reports faces unavailable"
+    assert body["checks"]["ollama"]["required"] is False  # expansion is optional
+
+
+def test_health_is_ok_when_only_ollama_is_down(rig) -> None:
+    body = client(rig, ollama_url="http://127.0.0.1:1").get("/health").json()
+    assert body["status"] == "ok" and body["backends"]["ollama"] is False
+
+
+def test_health_probes_on_every_request(rig) -> None:
+    with FakeNudeNet() as fake:
+        c = client(rig, nudenet_url=fake.url)
+        assert c.get("/health").json()["backends"]["nudenet"] is True
+    body = c.get("/health").json()  # the server has gone: no cached answer says otherwise
+    assert body["backends"]["nudenet"] is False and body["status"] == "degraded"
+
+
+def test_health_without_checks_probes_nothing_and_repeats_the_last_answer(rig) -> None:
+    c = client(rig)
+    shallow = c.get("/health", params={"checks": "0"}).json()
+    assert shallow["status"] == "ok" and shallow["checks"] == {}
+    assert set(shallow) >= OLD_HEALTH_FIELDS
+    assert not any(shallow["backends"].values())  # nothing has been probed yet
+    c.get("/health")
+    assert c.get("/health", params={"checks": "0"}).json()["backends"]["singguard"] is True
 
 
 def test_health_age_is_up_when_curator_faces_answers(rig) -> None:
@@ -132,11 +217,16 @@ def test_models(rig) -> None:
                 "lora_counts": [1],
                 "img2img_lora_counts": [],
                 "inpaint_lora_counts": [],
+                "pose_lora_counts": [],
+                "img2img_pose_lora_counts": [],
+                "inpaint_pose_lora_counts": [],
             }
         ],
         "default_checkpoint": None,  # nothing under sdxl/ in the rig
         "loras": [{"name": "style.safetensors"}],
         "vaes": [],
+        "controlnets": [{"name": "openpose.safetensors"}],
+        "default_pose_controlnet": None,  # ARGUS_DARKROOM_POSE_CONTROLNET is unset
         "workflows": [
             {
                 "name": "sdxl+lora1",
@@ -171,7 +261,13 @@ def test_models_and_health_report_the_workflow_set(rig) -> None:
         path.write_bytes(name.encode())
     c = client(rig, workflow=EXAMPLES)
     body = c.get("/models").json()
-    per_mode = ("img2img_lora_counts", "inpaint_lora_counts")
+    per_mode = (
+        "img2img_lora_counts",
+        "inpaint_lora_counts",
+        "pose_lora_counts",
+        "img2img_pose_lora_counts",
+        "inpaint_pose_lora_counts",
+    )
     assert [{k: v for k, v in c.items() if k not in per_mode} for c in body["checkpoints"]] == [
         {"name": "base.safetensors", "family": None, "lora_counts": []},  # not in a family folder: cannot render
         {"name": "flux/f.safetensors", "family": "flux", "lora_counts": [0, 1, 2]},
@@ -190,6 +286,13 @@ def test_models_and_health_report_the_workflow_set(rig) -> None:
         "sdxl+inpaint",
         "sdxl+lora1+inpaint",
         "sdxl+lora2+inpaint",
+        "sdxl+pose",
+        "sdxl+lora1+pose",
+        "sdxl+img2img+pose",
+        "sdxl+lora1+img2img+pose",
+        "sdxl+inpaint+pose",
+        "sdxl+lora1+inpaint+pose",
+        "sdxl+lora2+inpaint+pose",
         "flux",
         "flux+lora1",
         "flux+lora2",
@@ -204,6 +307,13 @@ def test_models_and_health_report_the_workflow_set(rig) -> None:
         "sdxl+inpaint": ("inpaint", False),
         "sdxl+lora1+inpaint": ("inpaint", False),
         "sdxl+lora2+inpaint": ("inpaint", False),
+        "sdxl+pose": ("pose", False),
+        "sdxl+lora1+pose": ("pose", False),
+        "sdxl+img2img+pose": ("img2img+pose", False),
+        "sdxl+lora1+img2img+pose": ("img2img+pose", False),
+        "sdxl+inpaint+pose": ("inpaint+pose", False),
+        "sdxl+lora1+inpaint+pose": ("inpaint+pose", False),
+        "sdxl+lora2+inpaint+pose": ("inpaint+pose", False),
     }
     assert sorted(c.get("/health").json()["workflows"]) == sorted(by_name)
 
@@ -524,6 +634,71 @@ def test_the_archive_holds_every_record_and_only_the_stored_images(rig) -> None:
     assert json.loads(zf.read(f"records/{deleted['id']}.json"))["outcome"] == "deleted"
     assert zf.read(f"images/{passed['id']}.png") == rig.comfyui.png
     assert zf.testzip() is None
+
+
+def test_an_image_removed_while_the_archive_streams_is_left_out_not_a_broken_zip(rig, monkeypatch) -> None:
+    c = client(rig)
+    record = generate(c)
+    image = rig.out / f"{record['id']}.png"
+    real_from_file = zipfile.ZipInfo.from_file
+
+    def read_after_a_removal(filename, *args, **kwargs):
+        if filename == image:  # the image goes, by a route that skips the lock, just before the archive reads it
+            image.unlink()
+        return real_from_file(filename, *args, **kwargs)
+
+    monkeypatch.setattr(zipfile.ZipInfo, "from_file", read_after_a_removal)
+    r = c.get("/archive")
+    assert r.status_code == 200
+    zf = zipfile.ZipFile(io.BytesIO(r.content))
+    assert zf.namelist() == [f"records/{record['id']}.json"]
+    assert zf.testzip() is None
+
+
+def test_a_record_deleted_while_the_archive_streams_is_left_out_not_a_broken_zip(rig, monkeypatch) -> None:
+    c = client(rig)
+    gone, kept = (generate(c, {"seed": n})["id"] for n in range(2))
+    record = rig.out / f"{gone}.json"
+    real_from_file = zipfile.ZipInfo.from_file
+
+    def read_after_a_delete(filename, *args, **kwargs):
+        if filename == record:  # a DELETE /record lands after the archive listed the record, before it reads it
+            c.app.state.engine.store.delete(gone)
+        return real_from_file(filename, *args, **kwargs)
+
+    monkeypatch.setattr(zipfile.ZipInfo, "from_file", read_after_a_delete)
+    r = c.get("/archive")
+    assert r.status_code == 200
+    zf = zipfile.ZipFile(io.BytesIO(r.content))
+    assert sorted(zf.namelist()) == [f"images/{kept}.png", f"records/{kept}.json"]
+    assert zf.testzip() is None
+
+
+def test_a_record_in_the_archive_names_an_image_only_if_the_archive_holds_it(rig, monkeypatch) -> None:
+    c = client(rig)
+    record = generate(c)
+    image = rig.out / f"{record['id']}.png"
+    real_from_file = zipfile.ZipInfo.from_file
+    removals: list[threading.Thread] = []
+
+    def read_while_the_user_removes_it(filename, *args, **kwargs):
+        if filename == image and not removals:
+            # The user removes the image after the archive read the record, before it reads the image. Given a
+            # moment, the removal finishes first unless the archive holds what the removal waits on.
+            removal = threading.Thread(target=c.delete, args=(f"/record/{record['id']}",))
+            removals.append(removal)
+            removal.start()
+            removal.join(timeout=0.5)
+        return real_from_file(filename, *args, **kwargs)
+
+    monkeypatch.setattr(zipfile.ZipInfo, "from_file", read_while_the_user_removes_it)
+    r = c.get("/archive")
+    removals[0].join()
+    zf = zipfile.ZipFile(io.BytesIO(r.content))
+    archived = json.loads(zf.read(f"records/{record['id']}.json"))
+    assert archived["image"]["path"] is not None  # the archive saw the record before the removal ...
+    assert f"images/{record['id']}.png" in zf.namelist()  # ... so it holds the image the record names
+    assert c.get(f"/record/{record['id']}").json()["removed_at"] is not None  # and the removal still happened
 
 
 def test_the_archive_is_always_available_and_read_only(rig) -> None:

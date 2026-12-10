@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import time
 from dataclasses import replace
 
 import pytest
@@ -84,11 +85,33 @@ def test_errors_are_expansion_errors(ollama) -> None:
         OllamaExpander("http://127.0.0.1:1", "m", timeout=1).expand("a cat")
 
 
+def test_an_oversized_answer_is_an_error_not_a_truncated_prompt(ollama) -> None:
+    ollama.reply = "a cat, " * ((1 << 20) // 7 + 1)  # past expansion.MAX_BODY_BYTES
+    with pytest.raises(ExpansionError, match="more than"):
+        OllamaExpander(ollama.url, "m").expand("a cat")
+
+
+def test_a_slow_drip_answer_stops_at_the_deadline() -> None:
+    # Every byte comes well inside the socket timeout, so only a total deadline stops the read.
+    with FakeOllama(drip=0.05) as slow:
+        started = time.monotonic()
+        with pytest.raises(ExpansionError, match="deadline"):
+            OllamaExpander(slow.url, "m", timeout=0.5).expand("a cat")
+        assert time.monotonic() - started < 2.0
+
+
 def test_an_expander_needs_a_url_and_a_model() -> None:
     with pytest.raises(ValueError):
         OllamaExpander("", "m")
     with pytest.raises(ValueError):
         OllamaExpander("http://x", " ")
+
+
+def test_expand_refuses_a_non_http_scheme() -> None:
+    with pytest.raises(ExpansionError, match="non-http"):
+        OllamaExpander("file:///tmp/ollama", "m").expand("a cat")
+    with pytest.raises(ExpansionError, match="GPU broker"):
+        OllamaExpander("http://127.0.0.1:11434", "m").expand("a cat", base_url="ftp://broker")
 
 
 # --- in the flow ---------------------------------------------------------------------------------------

@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from http.client import HTTPException
 
+from argus_darkroom.httpread import read_capped
 from argus_darkroom.models import Expansion
 
 SYSTEM_PROMPT = (
@@ -26,6 +28,7 @@ SYSTEM_PROMPT = (
 SYSTEM_PROMPT_SHA256 = hashlib.sha256(SYSTEM_PROMPT.encode()).hexdigest()
 
 MAX_CHARS = 1500  # a runaway model must not make the final prompt unboundedly long
+MAX_BODY_BYTES = 1 << 20  # a chat answer of 400 tokens is a few kB; a larger body is not read into memory
 DEFAULT_TIMEOUT = 120.0
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 _QUOTES = "\"'`“”‘’"
@@ -61,21 +64,31 @@ class OllamaExpander:
         """Expand *prompt*. *base_url* is the Ollama a GPU lease named; ``None`` is the configured one."""
         url = self.url
         if base_url:
-            if urllib.parse.urlsplit(base_url.strip()).scheme not in {"http", "https"}:
-                raise ExpansionError("the GPU broker named an Ollama URL that is not http(s)")
             url = base_url.strip().rstrip("/") + "/api/chat"
+        # Both the configured URL and a URL a GPU lease names are opened here.
+        if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
+            if base_url:
+                raise ExpansionError("the GPU broker named an Ollama URL that is not http(s)")
+            raise ExpansionError(f"refusing a non-http(s) URL: {url!r}")
         body = {
             "model": self.model,
             "stream": False,
             "messages": [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": prompt}],
             "options": {"num_predict": 400},
         }
+        # A direct call, baselined for suite-rules' model-call-bypass: the suite has no shared Ollama client, and
+        # nothing here skips a check. What comes back is only a prompt, and pre-flight judges it (expansion
+        # included) before anything renders: test_expansion::test_expansion_cannot_route_around_the_gate.
         req = urllib.request.Request(
             url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}, method="POST"
         )
         try:
             with _OPENER.open(req, timeout=self.timeout) as resp:
-                payload = json.loads(resp.read())
+                # From the headers: an answer that has arrived is read, and only a slow body is cut off.
+                raw = read_capped(resp, MAX_BODY_BYTES, time.monotonic() + self.timeout)
+            if len(raw) > MAX_BODY_BYTES:
+                raise ExpansionError(f"Ollama answered with more than {MAX_BODY_BYTES} bytes")
+            payload = json.loads(raw)
         except urllib.error.HTTPError as exc:
             exc.close()
             raise ExpansionError(f"Ollama returned HTTP {exc.code}") from exc

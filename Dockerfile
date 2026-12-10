@@ -43,7 +43,7 @@ RUN uv pip install --system --no-cache "certifi>=2026.10.19" "$(ls /wheel/*.whl)
 # The example workflows are the default set, one per checkpoint family and LoRA count. Mount your own file or
 # directory and set ARGUS_DARKROOM_WORKFLOW to use it.
 COPY examples ./examples
-# The argus-iris tenant manifest; compose points ARGUS_GPU_TENANT_MANIFEST here.
+# The argus-iris tenant manifest, where argus-cortex looks for it (/app/gpu-tenant.yaml).
 COPY gpu-tenant.yaml ./gpu-tenant.yaml
 ENV ARGUS_DARKROOM_OUTPUT_ROOT=/data \
     ARGUS_DARKROOM_MODELS_ROOT=/models \
@@ -57,7 +57,8 @@ USER darkroom
 VOLUME /data
 
 # Bound to all interfaces so the port can be published; publish it on 127.0.0.1 (compose.yaml does). Darkroom is not
-# for public hosting. It refuses to start without ARGUS_DARKROOM_SINGGUARD_URL.
+# for public hosting. Without a SingGuard URL it starts closed: every generation is a 503 and /health (200, status
+# "degraded") says why, so the healthcheck below passes and nothing restarts.
 EXPOSE 8106
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
     CMD ["python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8106/health', timeout=4)"]

@@ -6,13 +6,17 @@ on:
   pull_request:
     branches: [dev, main]
 
+# Every job only reads the repo; the reusable workflows ask for no more.
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   ci:
-    uses: smk762/argus-ci/.github/workflows/python-ci.yml@v1
+    uses: smk762/argus-ci/.github/workflows/python-ci.yml@9e68932e22d7dcaba7c0536e2385d20e6abcfdc0 # v1.0.0
     with:
       ruff-version: "0.15.16"
       test-extras: "dev"
@@ -21,16 +25,27 @@ jobs:
   schema:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # hatch-vcs reads the version from git history
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           enable-cache: true
       - run: uv venv && uv pip install -e ".[cli]"
       - run: uv run --no-sync argus-darkroom schema --check
 
+  # uv.lock pins every dependency. Nothing installs from it (the image and CI take the pyproject ranges), so this is
+  # what keeps it true: a dependency change in pyproject.toml must come with `uv lock`.
+  lock:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: true
+      - run: uv lock --check
+
   suite-rules:
     # argus-ci suite rules: lint rules that each eliminate a finding class. New violations fail;
     # existing ones are in .suite-rules-baseline.json, which may only shrink.
-    uses: smk762/argus-ci/.github/workflows/suite-rules.yml@v1
+    uses: smk762/argus-ci/.github/workflows/suite-rules.yml@9e68932e22d7dcaba7c0536e2385d20e6abcfdc0 # v1.0.0

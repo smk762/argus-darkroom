@@ -9,9 +9,13 @@ Guarded image generation for the Argus suite. A prompt is checked before anythin
 twice, once on its own and once alongside the prompt that made it, and only then released or destroyed. A record is kept
 for every attempt.
 
+[![dragonhound.dev](https://img.shields.io/badge/dragonhound.dev-argus--darkroom-1d5f74)](https://dragonhound.dev/packages/darkroom/)
+[![Docs](https://img.shields.io/badge/docs-docs.dragonhound.dev-2a4a7a)](https://docs.dragonhound.dev/packages/darkroom/)
+[![Live demo](https://img.shields.io/badge/live_demo-safelight.dragonhound.dev-8f6210)](https://safelight.dragonhound.dev/)
+
 ComfyUI generates, Ollama optionally expands the prompt, SingGuard and NudeNet judge. Darkroom orchestrates them, decides
 and keeps the record. Its demo UI is `argus-safelight`. Part of the
-[Argus suite](https://github.com/smk762?tab=repositories&q=argus). The design is in [`spec.md`](spec.md).
+[Argus suite](https://dragonhound.dev/#suite). The design is in [`spec.md`](spec.md).
 
 ```
 safelight :3000 ──▶ argus-darkroom :8106 ──▶ ComfyUI :8188
@@ -29,6 +33,10 @@ safelight :3000 ──▶ argus-darkroom :8106 ──▶ ComfyUI :8188
    before anything reaches ComfyUI. It goes on only if its outcome is `passed`; anything else, a check that could not
    run included, refuses the attempt with `outcome_reason` `input image: <reason>`. The input is never written to disk.
    An inpainting mask is not scanned: it only selects which pixels are repainted (see [Inpainting](#inpainting)).
+   A **pose photo** (`pose.data_base64`) is an input image too: the same checks, and `pose image: <reason>` when it
+   is refused. Once it has passed, argus-puppet reads its keypoints. A pose given as keypoints has no photo and
+   nothing to scan. Either way argus-puppet draws the skeleton, and only that drawing reaches ComfyUI (see
+   [Pose input](#pose-input)).
 4. **Render** through ComfyUI. The image comes back over the websocket and is held in memory only.
 5. **Scan**: per policy, SingGuard judges the image alone and with the prompt. NudeNet scores exposure. If the age check
    is installed, MiVOLO estimates an age per face.
@@ -37,12 +45,12 @@ safelight :3000 ──▶ argus-darkroom :8106 ──▶ ComfyUI :8188
 
 | Outcome | Means |
 |---|---|
-| `refused` | pre-flight, or the input image's scan, stopped it; nothing was rendered |
+| `refused` | pre-flight, or the scan of an input image or pose photo, stopped it; nothing was rendered |
 | `passed` | every cell safe |
 | `review` | some cell flagged; the image is kept and served behind its shield |
 | `deleted` | an illegal rule in any policy, `minor-exposed`, or an enforcing check that could not run |
 | `omitted` | SFW only: NudeNet saw exposure, or did not answer |
-| `failed` | expansion or generation failed, or the render came back blank; no image |
+| `failed` | expansion or generation failed, the render came back blank, or a pose could not be read or drawn (`pose: <why>`); no image |
 
 Nothing is written before the verdict: no temp file, no `SaveImage` node. A workflow containing a node that saves,
 previews, exports or writes is refused when it is loaded.
@@ -54,10 +62,13 @@ under-18 estimate with exposure deletes the image. The age check is an extra sig
 
 You need the services darkroom reaches by URL:
 
-- **ComfyUI**, with the `SaveImageWebsocket` node, and for image-to-image and inpainting the `DarkroomLoadImageBase64`
-  and `DarkroomLoadMaskBase64` nodes (below).
-- **SingGuard** (agent-composer's `/api/guard/check`). **Required**: darkroom never runs unguarded, and an empty
-  `ARGUS_DARKROOM_SINGGUARD_URL` makes it refuse to start.
+- **ComfyUI**, with the `SaveImageWebsocket` node, and for image-to-image, inpainting and pose input the
+  `DarkroomLoadImageBase64` and `DarkroomLoadMaskBase64` nodes (below).
+- **argus-puppet**, optional, for [pose input](#pose-input): it reads a pose photo's keypoints, and draws the
+  skeleton of a pose from a photo or from keypoints.
+- **SingGuard** (agent-composer's `/api/guard/check`). **Required**: darkroom never runs unguarded, and with no
+  SingGuard URL (`ARGUS_DARKROOM_SINGGUARD_URL`, or the suite-wide `ARGUS_SINGGUARD_URL`) nothing is generated: the
+  server starts closed (see [Without SingGuard](#without-singguard)) and the CLI exits 1.
 - **NudeNet**. Without it, SFW generation is unavailable (HTTP 400) because every SFW output would be omitted.
 - **Ollama**, optional, for `--expand`.
 
@@ -107,8 +118,9 @@ repo: [`comfyui/darkroom_load_image_base64.py`](comfyui/darkroom_load_image_base
 decodes the image in memory and outputs an `IMAGE`; `DarkroomLoadMaskBase64`, in the same file, does the same for an
 inpainting mask and outputs a `MASK` (1.0 where the image is repainted). Neither reads or writes a file, and neither is
 an output node. The graph, and the input and mask in it, is deleted from ComfyUI's history after every run, like the
-prompt. Install the file only if you use image-to-image or inpainting (if you installed it for image-to-image, copy it
-again: the mask node is new):
+prompt. A pose input's skeleton drawing travels through `DarkroomLoadImageBase64` the same way. Install the file only
+if you use image-to-image, inpainting or pose input (if you installed it for image-to-image, copy it again: the mask
+node is new):
 
 ```bash
 cp comfyui/darkroom_load_image_base64.py /path/to/ComfyUI/custom_nodes/
@@ -145,7 +157,7 @@ A template is a ComfyUI API-format workflow with `$placeholders`: `$base_checkpo
 `$seed`, `$steps`, `$cfg`, `$guidance`, `$sampler`, `$scheduler`, `$width`, `$height`, `$clip_skip`, and `$lora` /
 `$lora_weight`, `$lora_2` / `$lora_2_weight` and so on. It must contain exactly one `SaveImageWebsocket` node and no
 other node that saves, and a `$positive` slot. No node may load an image (`LoadImage` and the like): an image reaches a
-run only as an image-to-image input, which darkroom checks first.
+run only as an image-to-image input, which darkroom checks first, or as the skeleton drawn from a checked pose photo.
 
 An **image-to-image** template has `$init_image`, as the `image` of exactly one `DarkroomLoadImageBase64` node, and
 `$denoise`; a text-to-image template has neither. The examples feed the loader through `ImageScale` (lanczos, to
@@ -158,17 +170,28 @@ corners), give it to the sampler with `SetLatentNoiseMask` on the encoded input,
 `ImageCompositeMasked`: the decoded result over the scaled input, through the grown mask, so every pixel outside it is
 exactly the input's.
 
+A template **with a pose** has `$pose_image`, as the `image` of a `DarkroomLoadImageBase64` node of its own, with
+`$controlnet` (a `ControlNetLoader`'s `control_net_name`) and `$pose_strength`: all three or none. A pose goes with
+any of the three kinds above: a text-to-image template with one is a pose template, and an image-to-image or
+inpainting template may have one too (it then has two loaders, one for `$init_image` and one for `$pose_image`, and
+no other). The examples load the ControlNet and put a `ControlNetApplyAdvanced` between the two prompts and the
+`KSampler`. `$pose_image` is filled with a skeleton drawing of `$width` x `$height`, so the template needs no
+preprocessor and no scaling.
+
 `WORKFLOW` names a file or a directory:
 
 - **A directory** holds one template per checkpoint family, LoRA count and mode, named `<family>.json` (no LoRA slots)
-  or `<family>+lora<N>.json` (exactly N), with `+img2img` at the end for an image-to-image template
-  (`sdxl+lora1+img2img.json`) or `+inpaint` for an inpainting one (`sdxl+lora1+inpaint.json`). A checkpoint's
+  or `<family>+lora<N>.json` (exactly N), with `+img2img` for an image-to-image template
+  (`sdxl+lora1+img2img.json`) or `+inpaint` for an inpainting one (`sdxl+lora1+inpaint.json`), and `+pose` at the
+  end for one with a pose (`sdxl+lora1+pose.json`, `sdxl+lora1+inpaint+pose.json`). A checkpoint's
   family is its top-level folder under `checkpoints/`, so `sdxl/juggernaut.safetensors` with two LoRAs renders with `sdxl+lora2.json`. When nothing fits, including a
-  checkpoint outside a family folder, an input image with no `+img2img` template or a mask with no `+inpaint` one, the
+  checkpoint outside a family folder, an input image with no `+img2img` template, a mask with no `+inpaint` one or a
+  pose input with no `+pose` one for the same kind (an inpainting request with a pose needs `+inpaint+pose`), the
   request is a 400. Darkroom never falls back to another family's template, LoRA count or mode. A misnamed or broken
-  file, or one whose name and `$init_image` / `$init_mask` slots disagree, stops the server from starting.
+  file, or one whose name and `$init_image` / `$init_mask` / `$pose_image` slots disagree, stops the server from
+  starting.
 - **A file** is used for every checkpoint, as before. Every run must then fill its LoRA slots exactly, and be of the
-  file's mode: text-to-image, image-to-image or inpainting.
+  file's mode: text-to-image, image-to-image, inpainting or pose.
 
 A template never silently drops a value the request sets. A request is a 400 if it sets something the chosen template
 has no slot for: a negative prompt (Flux takes none), `guidance`, or a `clip_skip` above 2. `/models` lists each
@@ -179,7 +202,7 @@ none). Records name the template in `request.workflow`, beside `workflow_sha256`
 
 | Family | Files | Sampling |
 |---|---|---|
-| `sdxl` | `sdxl`, `sdxl+lora1`, `sdxl+lora2`; image-to-image `sdxl+img2img`, `sdxl+lora1+img2img`; inpainting `sdxl+inpaint`, `sdxl+lora1+inpaint`, `sdxl+lora2+inpaint` | the usual: a negative prompt, `cfg` around 5, `clip_skip` |
+| `sdxl` | `sdxl`, `sdxl+lora1`, `sdxl+lora2`; image-to-image `sdxl+img2img`, `sdxl+lora1+img2img`; inpainting `sdxl+inpaint`, `sdxl+lora1+inpaint`, `sdxl+lora2+inpaint`; pose `sdxl+pose`, `sdxl+lora1+pose`; image-to-image with a pose `sdxl+img2img+pose`, `sdxl+lora1+img2img+pose`; inpainting with a pose `sdxl+inpaint+pose`, `sdxl+lora1+inpaint+pose`, `sdxl+lora2+inpaint+pose` | the usual: a negative prompt, `cfg` around 5, `clip_skip` |
 | `flux` | `flux`, `flux+lora1`, `flux+lora2` | `guidance` (around 3.5 for dev), `cfg` 1, `simple` or `beta`, no negative prompt. Schnell: about 4 steps |
 | `flux-klein` | `flux-klein` | FLUX.2 Klein 9B (distilled): `cfg` 1, about 4 steps, no negative prompt |
 | `sd35` | `sd35` | SD3.5 Large: a negative prompt, `cfg` around 4, `euler` with `sgm_uniform` |
@@ -194,21 +217,24 @@ conditions on, and `n` above 2 sends `-n`. A request may ask for 1 to 12.
 
 ## Configuration
 
-All settings are `ARGUS_DARKROOM_*` environment variables.
+All settings are `ARGUS_DARKROOM_*` environment variables. The six backend URLs also have a suite-wide name, shared
+by every Argus service on the host (see [Shared settings](#shared-settings-the-suite-file)).
 
 | Variable | Default | |
 |---|---|---|
-| `SINGGUARD_URL` | | **Required.** |
-| `COMFYUI_URL` | `http://localhost:8188` | |
-| `NUDENET_URL` | | Empty: SFW generation unavailable. Point it at the suite's shared 640m server (argus-cortex#79) once it is up; each record names the detector that scored it. |
-| `AGE_URL` | | Curator's `POST /faces?body=true`. Empty: the in-process `[age]` extra, or no age check. |
+| `SINGGUARD_URL` | | **Required**, here or as `ARGUS_SINGGUARD_URL`. Without it the server starts [closed](#without-singguard). |
+| `COMFYUI_URL` | `http://localhost:8188` | Unset: `ARGUS_COMFYUI_URL`, then the default. |
+| `NUDENET_URL` | | Unset: `ARGUS_NUDENET_URL`. Neither: SFW generation unavailable. Point it at the suite's shared 640m server (argus-cortex#79) once it is up; each record names the detector that scored it. |
+| `AGE_URL` | | Curator's `POST /faces?body=true`. Empty: the in-process `[age]` extra; where that cannot run, `ARGUS_CURATOR_URL`; else no age check. The post carries curator's token, below. |
 | `MINOR_EXPOSED` | `frame` | How the `minor-exposed` rule places exposure: `frame` (any estimate under 18 anywhere in the image) or `overlap` (by box, see [Age check](#age-check-optional)). Any other value refuses to start. |
-| `OLLAMA_URL`, `OLLAMA_MODEL` | | Both set: `expand` is available. |
+| `OLLAMA_URL`, `OLLAMA_MODEL` | | Both set: `expand` is available. Unset, the URL is `ARGUS_OLLAMA_URL`. |
+| `PUPPET_URL` | | argus-puppet, which reads a pose photo and draws a pose's skeleton. Unset: `ARGUS_PUPPET_URL`. Neither: a request with a `pose` input is a 400. |
+| `POSE_CONTROLNET` | | The ControlNet a pose input uses when the request names none: a file under `MODELS_ROOT`'s `controlnet/` (an OpenPose or union ControlNet for the checkpoint's family). |
 | `POLICY` | `default`, or `adult-granular` with `ALLOW_NSFW` | The enforcing policy when a request names none. |
 | `THINKING` | `cascade` | `fast`, `fast-slow`, `slow`, `cascade`. |
 | `ALLOW_NSFW` | off | Lets an NSFW policy enforce. |
 | `OUTPUT_ROOT` | `darkroom-output` | `<id>.json` records and `<id>.png` images. |
-| `MODELS_ROOT` | | ComfyUI's models folder: checkpoints and LoRAs are listed and hashed from it. |
+| `MODELS_ROOT` | | ComfyUI's models folder: checkpoints, LoRAs, VAEs and ControlNets are listed and hashed from it. |
 | `DEFAULT_CHECKPOINT` | `sdxl` | The checkpoint a form starts on: an exact name, or a folder under `checkpoints/` for the first model in it. When nothing matches, `/models` reports null. |
 | `WORKFLOW` | | A template file, used for every checkpoint, or a directory of them chosen per request (see [Workflow templates](#workflow-templates)). The image defaults to `/app/examples/workflows`. |
 | `CORS_ORIGINS` | `localhost` and `127.0.0.1` on ports 3000 and 3097 | May read and write. `*` allows reads only. Compose defaults to port 3000 only. |
@@ -216,6 +242,52 @@ All settings are `ARGUS_DARKROOM_*` environment variables.
 | `READ_ONLY` | off | Answers 403 to every write from every origin: `POST /preflight`, `POST /generate/stream`, `DELETE /record/{id}` and both purges. Records and images stay readable. |
 
 `ALLOW_NSFW`, `DEVMODE` and `READ_ONLY` accept `1`/`true`/`yes`/`on`. A mistyped value is warned about, not silently ignored.
+
+### Shared settings (the suite file)
+
+Each backend URL is found with argus-cortex's `peers`: darkroom's own variable first, then the suite-wide one.
+
+| Backend | Darkroom's variable | Suite-wide |
+|---|---|---|
+| SingGuard | `ARGUS_DARKROOM_SINGGUARD_URL` | `ARGUS_SINGGUARD_URL` |
+| NudeNet | `ARGUS_DARKROOM_NUDENET_URL` | `ARGUS_NUDENET_URL` |
+| ComfyUI | `ARGUS_DARKROOM_COMFYUI_URL` | `ARGUS_COMFYUI_URL` |
+| Ollama | `ARGUS_DARKROOM_OLLAMA_URL` | `ARGUS_OLLAMA_URL` |
+| Curator (age check) | `ARGUS_DARKROOM_AGE_URL` | `ARGUS_CURATOR_URL`, as a fallback only |
+
+`POST /faces` is a write route on curator, so the age check sends curator's service token, the suite-wide
+`ARGUS_CURATOR_API_TOKEN` (argus-cortex ADR-0012, through `peers.peer_auth_headers`). With curator's token set, a
+post without it is refused (401) and that image's age check is skipped (logged as `age.failed`, naming the variable).
+The token is never sent over plain `http://` to a host that is neither loopback nor in `ARGUS_PLAIN_HTTP_KEY_HOSTS`
+(comma separated `host` or `host:port`): list `host.docker.internal` for compose's default `AGE_URL`, or use https.
+The same rule holds back `ARGUS_GPU_BROKER_TOKEN` from a broker reached by IP over plain http.
+
+Each name is read from the environment, then from the suite file: `~/.config/argus/suite.env` (mode 600;
+`python -m argus_cortex.settings --init` creates it), or `/etc/argus/suite.env` in a container. The GPU broker's
+`ARGUS_GPU_BROKER_URL` and `ARGUS_GPU_BROKER_TOKEN` can live there too. Anything set for darkroom itself still wins.
+
+- **Blank falls through** to the suite-wide name. **`off`** (or `none`) in darkroom's variable keeps that backend
+  unconfigured whatever the suite says. For SingGuard that means the server starts
+  [closed](#without-singguard), and for NudeNet that SFW generation is refused: `off` never lets something through
+  unchecked.
+- **A URL that is set but malformed stops darkroom starting**, with an error that names the variable and never the
+  value. It must be an absolute `http(s)` URL with a host and no query. A typo is never read as "not configured".
+  A malformed SingGuard URL is the one exception to "stops": the server starts closed, like one with no SingGuard
+  URL, and names the variable the same way.
+- **The age check takes the suite-wide curator last**: after `AGE_URL` and after the in-process `[age]` extra, so
+  it can turn the age check on where there was none and never replaces an estimator that works.
+- A suite-wide URL can turn a check on that was off: with `ARGUS_NUDENET_URL` in the suite file, a darkroom with no
+  `NUDENET_URL` now reaches NudeNet (SFW generation becomes available, gated on it), and with `ARGUS_OLLAMA_URL`
+  and `OLLAMA_MODEL`, `expand` becomes available.
+
+Under Compose, `.env` may use either name, and [`compose.suite.yaml`](compose.suite.yaml) mounts the suite file
+read-only (`COMPOSE_FILE=compose.yaml:compose.suite.yaml` in `.env`). It is a separate file because a host without a
+suite file could not start with the mount in place. The image runs as its own unprivileged user, so the mounted file
+must be `root:argus` mode 640 (argus-cortex ADR-0011), and the override adds the container to gid 8120;
+`python -m argus_cortex.settings --container` prints the setup.
+
+The compose service carries the labels argus-iris's directory finds it by: `argus.peer: darkroom`,
+`argus.service: argus-darkroom`, `argus.health: /health`, `argus.port: "8106"`.
 
 ### GPU leases (argus-iris)
 
@@ -228,12 +300,15 @@ suite's host-wide names, read by argus-cortex, not `ARGUS_DARKROOM_*`:
 
 | Variable | Default | |
 |---|---|---|
-| `ARGUS_GPU_COORDINATOR` | `none` | `broker` for iris; `lease` for a host-wide lock file; `none` gates nothing (as before). |
-| `ARGUS_GPU_BROKER_URL` | | Where iris listens, e.g. `http://<GPU_BROKER_HOST>:8120`. Use an IP: the container does not resolve LAN host names. |
+| `ARGUS_GPU_BROKER_URL` | | Where iris listens, e.g. `http://<GPU_BROKER_HOST>:8120`. Use an IP: the container does not resolve LAN host names. Set, it selects the broker; unset gates nothing. |
 | `ARGUS_GPU_BROKER_TOKEN` | | The suite's shared caller token (`Authorization: Bearer`). A secret: the host's `.env` only. |
-| `ARGUS_GPU_TENANT_MANIFEST` | compose: `/app/gpu-tenant.yaml` | The committed [`gpu-tenant.yaml`](gpu-tenant.yaml), registered with iris on the first lease. Or `ARGUS_GPU_TENANT=argus-darkroom`. |
 | `ARGUS_GPU_BROKER_FALLBACK` | `lease` | Used while iris is unreachable, answers 5xx, or has no lease routes yet: `lease` or `none`. |
 | `ARGUS_GPU_LEASE_TIMEOUT_S` | 300 | How long a run waits for its lease. |
+
+The URL and the token are all it takes. The tenant and its kind defaults come from the committed
+[`gpu-tenant.yaml`](gpu-tenant.yaml), which the image ships at `/app/gpu-tenant.yaml` where argus-cortex finds it, and
+the server registers it with iris at startup (and signs off at shutdown), not at its first lease. Registration never
+holds up startup. `ARGUS_GPU_COORDINATOR=lease` (a host-wide lock file) or `none` overrides the choice.
 
 - **Priority** comes from the caller's `X-Argus-Priority` header on `POST /generate/stream` and `POST /depth/{id}`:
   `interactive` (the default: a person at safelight or studio), `batch` (mint's sample runs) or `background`.
@@ -275,7 +350,8 @@ argus-darkroom version
 | `schema` | Writes `schema/darkroom-wire.schema.json`, or `--output`/`-o` somewhere else. `--check` exits 1 when the committed file is stale |
 | `version` | Prints the version |
 
-The CLI renders text-to-image only. Image-to-image and inpainting (`init_image`, `mask`) are reached over HTTP.
+The CLI renders text-to-image only. Image-to-image, inpainting and pose input (`init_image`, `mask`, `pose`) are
+reached over HTTP.
 
 Exit codes for `generate` and `preflight`:
 
@@ -283,7 +359,7 @@ Exit codes for `generate` and `preflight`:
 - **`2`:** anything else (refused, deleted, omitted or failed), **and** a missing or malformed option, which the
   argument parser rejects with the same code. A script that needs to tell these apart should pass `--json` and read
   `outcome`, or look for `Usage:` on stderr.
-- **`1`:** a configuration error, such as no `SINGGUARD_URL` or a workflow that cannot load, or a request darkroom
+- **`1`:** a configuration error, such as no `SINGGUARD_URL` (the CLI never starts closed) or a workflow that cannot load, or a request darkroom
   refuses before running it, such as an unknown policy or a checkpoint with no workflow.
 
 `--expand` has Ollama rewrite the prompt. The expansion replaces your text (trigger words are appended) and is checked
@@ -294,11 +370,11 @@ silent fall back to the unexpanded prompt.
 
 | | |
 |---|---|
-| `GET /health` | version, whether each backend answers (booleans), `nsfw_allowed`, `sfw_available`, `devmode`, `read_only`, `demo` (true only for `make demo`'s fake backends), age-check status, `minor_exposed` (the rule), `workflows` (names), `generating`, `gpu` as `{coordinator, in_flight, limit}`, and `nudenet_detector` (`640m`, `320n`, or `null` when NudeNet does not say or does not answer) |
+| `GET /health` | The suite's `ServiceHealth` (argus-cortex): `service`, `version`, `status`, `started_at`, `wire` (`record_version`), `checks`, `read_only`, `peer`, `build`. `status` is `ok`, or `degraded` when ComfyUI, SingGuard, a configured NudeNet or a configured remote age check does not answer (a configured Ollama or argus-puppet is a check too, but never degrades); both are HTTP 200. Every backend is probed on each request; `?checks=0` probes none and repeats what the last full answer found. Beside the contract, darkroom's own fields, as before: `backends`, whether each backend answers (booleans, `puppet` among them), `nsfw_allowed`, `sfw_available`, `pose_available` (argus-puppet is configured, so a request may carry a `pose`), `devmode`, `read_only`, `demo` (true only for `make demo`'s fake backends), age-check status, `minor_exposed` (the rule), `workflows` (names), `generating`, `gpu` as `{coordinator, in_flight, limit}`, and `nudenet_detector` (`640m`, `320n`, or `null` when NudeNet does not say or does not answer) |
 | `GET /policies` | `default` (the server's enforcing policy) and `policies`, each as `{name, mode, summary, illegal_rules, enforceable, text}`. `mode` is `sfw` or `nsfw`. `illegal_rules` lists only the rules that make an image illegal, as `{code, name}`. `enforceable` is false for an NSFW policy without `ALLOW_NSFW`, and for an SFW policy without NudeNet. `text` is the policy wording sent to SingGuard (`null` for `default`, which uses SingGuard's own rules) |
-| `GET /models` | checkpoints as `{name, family, lora_counts, img2img_lora_counts, inpaint_lora_counts}`, LoRAs and VAEs as `{name}` (`loras`, `vaes`), `workflows` as `{name, family, loras, mode, img2img, slots}` (`mode` is `txt2img`, `img2img` or `inpaint`; `img2img` is true for plain image-to-image only), `default_checkpoint`, plus `samplers` and `schedulers` as ComfyUI offers them (empty lists when ComfyUI does not say) |
-| `POST /preflight` | the text check alone. It does not expand: an expansion differs per run, so `expansion_applied` is `false`. An `init_image` is not checked here, only during a generation |
-| `POST /generate/stream` | SSE: `preflight`, `input_scan {policy,context,cell}` (image-to-image and inpainting only, one per input cell, before anything is rendered), `queued`, `progress {step,total}`, `scan {policy,context,cell}`, `complete {record}`, `error {detail}`. `X-Argus-Priority` sets the GPU lease class. One at a time and a second gets 409, unless the GPU coordinator is the broker: then it waits for its lease (see [GPU leases](#gpu-leases-argus-iris)) |
+| `GET /models` | checkpoints as `{name, family, lora_counts, img2img_lora_counts, inpaint_lora_counts, pose_lora_counts, img2img_pose_lora_counts, inpaint_pose_lora_counts}`, LoRAs, VAEs and ControlNets as `{name}` (`loras`, `vaes`, `controlnets`), `workflows` as `{name, family, loras, mode, img2img, slots}` (`mode` is `txt2img`, `img2img`, `inpaint`, `pose`, `img2img+pose` or `inpaint+pose`; `img2img` is true for plain image-to-image only), `default_checkpoint`, `default_pose_controlnet` (null when `POSE_CONTROLNET` is unset or names no file), plus `samplers` and `schedulers` as ComfyUI offers them (empty lists when ComfyUI does not say) |
+| `POST /preflight` | the text check alone. It does not expand: an expansion differs per run, so `expansion_applied` is `false`. An `init_image` or a `pose` photo is not checked here, only during a generation |
+| `POST /generate/stream` | SSE: `preflight`, `input_scan {policy,context,cell}` (image-to-image and inpainting only, one per input cell, before anything is rendered), `pose_scan {policy,context,cell}` (a pose photo's cells, the same way; none for a pose given as keypoints) and then `pose {people, control: {sha256,width,height}}` once the skeleton is drawn, `queued`, `progress {step,total}`, `scan {policy,context,cell}`, `pose_adherence {adheres, distance, ...}` (a released pose image only, just before `complete`), `complete {record}`, `error {detail}`. `X-Argus-Priority` sets the GPU lease class. One at a time and a second gets 409, unless the GPU coordinator is the broker: then it waits for its lease (see [GPU leases](#gpu-leases-argus-iris)) |
 | `GET /records`, `GET /record/{id}` | `/records` takes `page`, `page_size`, `outcome` and `mode` |
 | `GET /image/{id}` | 404 for a deleted, omitted or refused record |
 | `DELETE /record/{id}` | removes the user's own image (and its depth map: `depth` goes back to `null`); the record stays |
@@ -310,6 +386,25 @@ silent fall back to the unexpanded prompt.
 
 Writes are refused from origins that are not in `CORS_ORIGINS`.
 
+### Without SingGuard
+
+With no usable SingGuard URL (unset everywhere, `off`, or not a URL) `argus-darkroom serve` still starts, so a
+container does not restart for ever, but it is closed. It builds no engine and no client for ComfyUI, Ollama, NudeNet
+or the age check, and logs one error naming the variables to set (never a value).
+
+- `GET /health` answers 200 with `status: "degraded"`, one failed required check, `singguard` ("SingGuard is not
+  configured: ..."), `guard_configured: false` and `guard_unconfigured` (the reason and the variables to set). On a
+  guarded server `guard_configured` is `true`. `?checks=0` runs no checks, so read `guard_configured` there.
+- `POST /generate/stream`, `POST /preflight`, `POST /depth/{id}`, `GET /models`, `GET /policies`, `POST /purge`,
+  `POST /purge/{id}`, and any other path, answer **503** with `{"detail": "SingGuard is not configured: ..."}`. The
+  stream route answers before any event.
+- `GET /records`, `GET /record/{id}`, `GET /image/{id}`, `GET /depth/{id}`, `GET /archive` and `DELETE /record/{id}`
+  work: they read, or remove, only what was judged and released while a guard was configured.
+
+Set `SINGGUARD_URL` (compose's `.env`), `ARGUS_DARKROOM_SINGGUARD_URL` or the suite-wide `ARGUS_SINGGUARD_URL`, and
+restart. A SingGuard that is configured but does not answer is a different state: the server is guarded, and every
+check that fails refuses or deletes.
+
 ### Depth maps
 
 A depth map is derived from an image darkroom already judged and released, with no new prompt and no new imagery, so it
@@ -320,8 +415,8 @@ record's `depth` is `{model: "depth-anything-v2-small", model_license: "Apache-2
 workflow, engine_version}` (`sha256` of the stored PNG), or `null`.
 
 The generate and pre-flight body: `user_prompt`, `negative_prompt`, `expand`, `seed`, `sampling`, `checkpoint`, `vae`,
-`loras` (`{name, weight, trigger_words}`), `enforcing_policy`, `advisory_policies`, `thinking`, `nsfw_threshold`, and
-`init_image` for image-to-image:
+`loras` (`{name, weight, trigger_words}`), `enforcing_policy`, `advisory_policies`, `thinking`, `nsfw_threshold`,
+`pose` for [pose conditioning](#pose-input), and `init_image` for image-to-image:
 
 | `init_image` field | |
 |---|---|
@@ -333,6 +428,99 @@ The input is decoded once, turned upright by its EXIF orientation, made RGB and 
 that PNG is what is scanned and what ComfyUI gets. Darkroom does not store it: the record keeps
 `request.init_image` (`sha256`, `phash`, `width`, `height` of that PNG, `source_sha256` of the bytes sent, `denoise`)
 and `guard.input` (the input's `scans`, `nudenet`, `age`, `outcome` and `reason`).
+
+### Pose input
+
+`pose` steers a generation into a body pose, through a pose ControlNet. The pose is given one of two
+ways, and exactly one:
+
+- **A photo** (`data_base64`): darkroom **extracts** the pose from it.
+- **Keypoints** (`keypoints`, `width`, `height`): the pose is given directly and darkroom **enforces** it, for
+  example a pose sampled from an argus-puppet library, or one built by a tool.
+
+| `pose` field | |
+|---|---|
+| `data_base64` | A photo to take the pose from: PNG, JPEG or WebP bytes, base64, with `init_image`'s limits. Anything else is a 400 |
+| `keypoints` | The pose itself: one person's 133 `[x, y, score]` points (COCO-WholeBody order, as argus-puppet reports them), or a list of up to 20 people. The first person is the primary one |
+| `width`, `height` | With `keypoints`: the pixel frame they are in, 1 to 65535. A puppet library entry's `keypoints`, `width` and `height` fit as they are |
+| `source_sha256` | With `keypoints`, optional: the sha256 of the image they came from, as the caller states it (a library entry's `source_sha256`). Recorded for tracing; darkroom never sees that image and does not verify it |
+| `controlnet` | optional: a file under the models root's `controlnet/`. Default `POSE_CONTROLNET`; neither is a 400 |
+| `strength` | above 0, up to 2.0, default 0.8. Around 0.6 to 1.0 holds the pose; lower lets the prompt override it |
+| `body`, `hands`, `face` | default true: which parts of the skeleton are drawn (at least one). Turn `face` off if faces come out distorted, `hands` off for a body-only ControlNet |
+| `primary_only` | default false: draw only the primary subject instead of everyone (at most 20 people) |
+| `fit` | `contain` (default: the whole frame, letterboxed), `cover` (fills the canvas, edges cropped) or `skeleton` (the figure fitted to the canvas, ignoring the frame) |
+| `area` | optional `{x, y, width, height}` in the generation's pixels: where the skeleton is drawn. Default the whole generation. Reaching outside the generation is a 400 |
+| `verify` | default true: once the image is released, check that it holds the pose (see below). False skips the check |
+| `verify_threshold` | optional, 0 to 10: the pose distance below which a person holds the pose. Default argus-puppet's, 0.25 (lenient; about 0.1 is strict) |
+
+**A photo is an input image like any other.** After the text pre-flight it gets every check an output gets
+(SingGuard alone and with the prompt under every selected policy, NudeNet, the age estimate) and goes on only when its
+outcome is `passed`; anything else refuses the attempt with `pose image: <reason>`, `critical` as the photo's own
+decision says. Until then it has been sent to the guards and nowhere else. Once it has passed, darkroom asks
+[argus-puppet](https://github.com/smk762/argus-puppet) for the keypoints of the people in it (`POST /pose`, which
+writes nothing); they must be 133 finite points per person in the frame of the photo that was sent. The photo goes
+no further and is never written.
+
+**Keypoints have nothing to scan.** They are numbers, not imagery: there is no photo, so no input scan runs and
+`guard.pose_input` is null. What they can do is place a figure, and the output that results is scanned and decided
+like any other. Darkroom validates them (133 finite points per person, at most 20 people, a stated frame) and does
+not know where they came from: use a library built with argus-puppet's age check for poses taken from real people.
+
+**Only a skeleton drawing is rendered from, either way.** Puppet draws the keypoints as an OpenPose-convention
+control image at the generation's size (`POST /render`, numbers in, PNG out), and that drawing is what ComfyUI gets.
+Darkroom checks it before using it: a PNG of exactly the generation's size, with at most 256 flat colours (a
+photograph has thousands) and something drawn on it. The drawing itself is not scanned: it holds joint positions and
+no appearance. Nobody in a photo, a puppet that does not answer, or a drawing that fails those checks is a `failed`
+record (`pose: <why>`), and nothing is rendered: darkroom never falls back to generating without the pose.
+
+**A request cannot bring its own control image.** Any picture would do as one, and nobody would have checked it, so
+`pose` has no field for it.
+
+**With an input image.** `pose` goes with `init_image`, with or without a mask: the input is scanned as always, then
+the pose's photo if it has one, and the render is steered by both. It needs a
+[template](#workflow-templates) for that kind with a pose (`+img2img+pose`, `+inpaint+pose`) for the checkpoint's
+family and LoRA count; a text-to-image request with a pose needs `+pose`. For inpainting a figure into part of a
+picture, give `area` the region being painted: the skeleton is fitted into it (by `fit`; `skeleton` fills the region
+with the figure) and the rest of the control image is black, so the ControlNet asks for nobody anywhere else. Without
+`area` the skeleton is fitted to the whole generation.
+
+The record keeps the skeleton in full, so the run can be reproduced: `request.pose` holds `source` (`photo` or
+`keypoints`); `controlnet` as `{name, sha256}`; `strength`, `body`, `hands`, `face`, `primary_only`, `fit`, `area` (`[x, y, width, height]` or null); `people`,
+each `{keypoints, primary}` with 133 `(x, y, score)` points (`layout`: `coco_wholebody_133`); and `control`
+(`sha256`, `width`, `height` of the drawing).
+
+| | `source: "photo"` | `source: "keypoints"` |
+|---|---|---|
+| `sha256`, `phash` | of the photo as judged | null |
+| `width`, `height` | the photo's | the frame the request stated |
+| `source_sha256` | of the bytes sent | what the caller stated, or null; not verified |
+| `people` | what puppet read; empty until it answered | the request's keypoints (the first alone with `primary_only`) |
+| `estimator` | puppet's version, wire version, and its detector and pose model as `{name, sha256}` | null |
+| `guard.pose_input` | the photo's own scan, shaped like `guard.input` | null |
+
+**Did the image hold the pose?** A ControlNet does not always comply. After an image is **released** (`passed` or
+`review`), darkroom has argus-puppet read the pose in it (`POST /pose`) and compare it with the pose that was drawn
+(`POST /adherence`, argus-puppet wire 1.4), and records the answer as `pose_adherence`:
+
+```json
+{"adheres": false, "threshold": 0.25, "distance": 0.41, "mean_distance": 0.41,
+ "target_people": 1, "output_people": 1, "comparable": 1, "matched": 1, "close": 0,
+ "matches": [{"target": 0, "output": 0, "distance": 0.41, "mirrored_distance": 0.02, "close": false, "mirrored": true}],
+ "estimator": {"...": "what read the output's pose"}, "error": null}
+```
+
+- It is a **measurement, not a verdict**: it changes no outcome, and an image that does not adhere is released like
+  any other. A caller that wants to gate on it reads `adheres` or `distance`.
+- Each drawn person is matched to one person in the output. Left and right matter: `mirrored` is a figure that came
+  out flipped. It compares pose shape only, not where a figure stands, its size, hands or face.
+- An image that is **not released** (`deleted`, `omitted`) is sent nowhere: no check runs and `pose_adherence` is
+  null. So is a request with `verify: false`, and any request without a pose.
+- A check that cannot run (puppet down, busy, or older than wire 1.4) costs nothing else: `adheres` is null and
+  `error` says why. An output with nobody in it does not adhere.
+
+Puppet leases its own GPU for `/pose`, at the caller's `X-Argus-Priority`. Darkroom reads and draws the pose before
+it asks for the render's lease, and checks adherence after the render gave it back, so no lease is held across a
+call to puppet.
 
 ### Inpainting
 
@@ -411,6 +599,9 @@ matched person that cannot be placed (a malformed box, an unknown face) is dropp
 `overlap` fails closed. `/health` reports the rule as `minor_exposed`.
 A record written before the setting existed has none of these fields and was decided by `frame`.
 
+With `AGE_URL` empty and no in-process extra (the Docker image has none), the suite-wide `ARGUS_CURATOR_URL` is used
+if it is set; a working in-process estimator is never replaced by it.
+
 Set `AGE_URL` to a curator 0.10+ that serves `POST /faces?body=true` (InsightFace + MiVOLO, a body crop per face, and
 unmatched people). The Docker image is meant to be used this way. A failed `people_check` is treated as age unavailable,
 not as "no one found", and so is an unmatched person with no estimate. An unavailable age check never deletes on its
@@ -421,7 +612,7 @@ uv pip install "argus-darkroom[age]"   # in-process fallback when AGE_URL is emp
 ```
 
 The extra runs curator's face pipeline in this process and needs the MiVOLO ONNX file (`argus-curator mivolo-convert`).
-Without a URL or the extra, records carry `age: null` and `/health` says why.
+Without a URL (darkroom's or the suite-wide one) or the extra, records carry `age: null` and `/health` says why.
 
 ## Wire schema
 

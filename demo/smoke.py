@@ -12,6 +12,7 @@ import argparse
 import json
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 SAMPLING = {
@@ -46,12 +47,45 @@ CASES = [
 ]
 
 
+def server_url(value: str) -> str:
+    """*value* as the server's base URL, http or https only: urllib would also open ``file://`` and ``ftp://``."""
+    parsed = urllib.parse.urlsplit(value)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise argparse.ArgumentTypeError(f"{value!r} is not an http(s) URL")
+    return value.rstrip("/")
+
+
+def _http_only_opener() -> urllib.request.OpenerDirector:
+    """Handlers for http and https alone. ``urlopen``'s default opener also opens ``file:``, ``ftp:`` and ``data:``.
+
+    UnknownHandler makes any other scheme raise instead of returning None, including a redirect that switches scheme.
+    """
+    opener = urllib.request.OpenerDirector()
+    for handler in (
+        urllib.request.UnknownHandler,
+        urllib.request.HTTPHandler,
+        urllib.request.HTTPSHandler,
+        urllib.request.HTTPDefaultErrorHandler,
+        urllib.request.HTTPRedirectHandler,
+        urllib.request.HTTPErrorProcessor,
+    ):
+        opener.add_handler(handler())
+    return opener
+
+
+HTTP_ONLY = _http_only_opener()
+
+
 def post(base: str, path: str, body: dict) -> tuple[int, str]:
+    url = base + path
+    # ``server_url`` checks ``--url``, and that is a different function. The request is built here.
+    if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
+        raise ValueError(f"refusing a non-http(s) URL: {url!r}")
     request = urllib.request.Request(
-        base + path, json.dumps(body).encode(), {"Content-Type": "application/json", "Origin": base}
+        url, json.dumps(body).encode(), {"Content-Type": "application/json", "Origin": base}
     )
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
+        with HTTP_ONLY.open(request, timeout=60) as response:
             return response.status, response.read().decode()
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read().decode()
@@ -83,8 +117,8 @@ def generate(base: str, prompt: str, policy: str) -> tuple[dict, list[str]]:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--url", default="http://127.0.0.1:8106")
-    base = parser.parse_args().url.rstrip("/")
+    parser.add_argument("--url", type=server_url, default="http://127.0.0.1:8106")
+    base = parser.parse_args().url
     failures = 0
     for prompt, policy, outcome, reason, blur in CASES:
         record, events = generate(base, prompt, policy)

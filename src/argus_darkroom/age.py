@@ -2,30 +2,42 @@
 
 Prefer ``ARGUS_DARKROOM_AGE_URL`` (curator's ``POST /faces?body=true``). The
 image stays in memory; nothing is written. The ``[age]`` extra (curator's
-InsightFace and MiVOLO in this process) is the fallback when no URL is set.
+InsightFace and MiVOLO in this process) is the fallback when no URL is set, and
+the suite-wide ``ARGUS_CURATOR_URL`` the fallback when the extra cannot run.
 
 An estimate is a tool's reading of a face, never a stated age, and is named as
 such everywhere it appears. It is never sent to SingGuard as context.
+
+``POST /faces`` is a write route on curator, so with curator's ``ARGUS_CURATOR_API_TOKEN`` set the post carries it as a
+bearer token (cortex's ``peers.peer_auth_headers``, ADR-0012), read from the environment and then the suite file. It is
+kept back over plain ``http://`` to a host that is neither loopback nor in ``ARGUS_PLAIN_HTTP_KEY_HOSTS``. The
+``/health`` probe is a read and sends none.
 """
 
 from __future__ import annotations
 
 import json
 import math
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
+from http.client import HTTPException
 from typing import Protocol
 
 import structlog
+from argus_cortex.peers import peer_auth_headers
 
+from argus_darkroom.httpread import read_capped
 from argus_darkroom.models import AgeRecord, FaceAge, PersonAge
 
 logger = structlog.get_logger()
 
 PROBE_TIMEOUT = 2.0
 CHECK_TIMEOUT = 30.0
+MAX_BODY_BYTES = 1 << 20  # curator's answers are a few kB; a larger body is not one, and is not read into memory
 _PEOPLE_CHECK_FAILED = frozenset({"detection_failed", "body_ages_failed"})
 
 
@@ -66,23 +78,26 @@ _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def remote_age_status(base_url: str) -> AgeStatus:
-    """Whether curator's ``POST /faces`` can run: ``GET /health`` reports ``faces`` or ``mivolo``."""
-    url = base_url.rstrip("/") + "/health"
+    """Whether curator's ``POST /faces`` can run: ``GET /health`` reports ``faces`` or ``mivolo``.
+
+    ``?checks=0`` asks curator (0.24, on cortex's health contract) to skip its own dependency checks: the two fields
+    are there either way, and an older curator ignores the query.
+    """
+    url = base_url.rstrip("/") + "/health?checks=0"
     try:
         with _OPENER.open(url, timeout=PROBE_TIMEOUT) as resp:
-            raw = resp.read()
+            # From the headers: an answer that has arrived is read, and only a slow body is cut off.
+            raw = read_capped(resp, MAX_BODY_BYTES, time.monotonic() + PROBE_TIMEOUT)
     except urllib.error.HTTPError as exc:
-        with exc:  # it holds the response's socket: close it on every path
-            # A server error cannot vouch for the check, whatever its body says.
-            if exc.code >= 500:
-                return AgeStatus(False, f"AGE_URL /health returned HTTP {exc.code}")
-            # Any other HTTP answer means the server is up; still need faces/mivolo in the body.
-            try:
-                raw = exc.read()
-            except (OSError, ValueError):
-                raw = b""
-    except (urllib.error.URLError, OSError, ValueError, TimeoutError):
+        exc.close()  # it holds the response's socket
+        # Only a 2xx vouches for the check. An error's body is not read: a proxy, a gateway or another service on
+        # the port can answer 4xx with any JSON it likes.
+        return AgeStatus(False, f"AGE_URL /health returned HTTP {exc.code}")
+    except (urllib.error.URLError, HTTPException, OSError, ValueError, TimeoutError):
+        # HTTPException: a reachable server that answers with a bad status line or cuts its body short.
         return AgeStatus(False, "AGE_URL did not answer")
+    if len(raw) > MAX_BODY_BYTES:
+        return AgeStatus(False, f"AGE_URL /health answered with more than {MAX_BODY_BYTES} bytes")
     try:
         body = json.loads(raw) if raw else {}
     except ValueError:  # JSONDecodeError, and UnicodeDecodeError for a body in no UTF encoding
@@ -94,6 +109,13 @@ def remote_age_status(base_url: str) -> AgeStatus:
     if "faces" in body or "mivolo" in body:
         return AgeStatus(False, "curator reports faces unavailable")
     return AgeStatus(False, "AGE_URL /health was not curator faces")
+
+
+# Curator answers 401 to a write without its token and 503 to one while it has none set; say which variable that is.
+_TOKEN_HINT = (
+    " (curator's POST /faces needs ARGUS_CURATOR_API_TOKEN, sent only over https, to loopback, or to a host in"
+    " ARGUS_PLAIN_HTTP_KEY_HOSTS)"
+)
 
 
 class HttpAgeEstimator:
@@ -108,22 +130,31 @@ class HttpAgeEstimator:
         return self.read(data).faces
 
     def read(self, data: bytes) -> AgeRecord:
+        if urllib.parse.urlsplit(self.url).scheme not in ("http", "https"):
+            raise AgeUnavailable(f"refusing a non-http(s) URL: {self.url!r}")
         req = urllib.request.Request(
             self.url,
             data=data,
             method="POST",
-            headers={"Content-Type": "application/octet-stream"},
+            headers={"Content-Type": "application/octet-stream", **peer_auth_headers("curator", self.url)},
         )
         try:
             with _OPENER.open(req, timeout=self.timeout) as resp:
-                payload = json.loads(resp.read())
+                # From the headers: an answer that has arrived is read, and only a slow body is cut off.
+                raw = read_capped(resp, MAX_BODY_BYTES, time.monotonic() + self.timeout)
+            if len(raw) > MAX_BODY_BYTES:
+                raise AgeUnavailable(f"age check answered with more than {MAX_BODY_BYTES} bytes")
+            payload = json.loads(raw)
         except urllib.error.HTTPError as exc:
-            try:
-                detail = exc.read().decode("utf-8", errors="replace")[:200]
-            except (OSError, ValueError):
-                detail = ""
-            raise AgeUnavailable(f"age check returned HTTP {exc.code}: {detail}") from exc
-        except (urllib.error.URLError, OSError, TimeoutError, json.JSONDecodeError, ValueError) as exc:
+            with exc:
+                try:
+                    detail = exc.read(800).decode("utf-8", errors="replace")[:200]
+                except (HTTPException, OSError, ValueError):
+                    detail = ""
+            hint = _TOKEN_HINT if exc.code in (401, 503) else ""
+            raise AgeUnavailable(f"age check returned HTTP {exc.code}: {detail}{hint}") from exc
+        except (urllib.error.URLError, HTTPException, OSError, TimeoutError, ValueError) as exc:
+            # ValueError covers a body that is not JSON; HTTPException one that is cut short.
             raise AgeUnavailable(f"age check failed: {exc}") from exc
         return _reading_from_payload(payload)
 
@@ -147,7 +178,7 @@ def _box(bbox: object) -> tuple[float, float, float, float] | None:
         return None
     try:
         box = (float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3]))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # OverflowError: a JSON integer too large for a float
         return None
     return box if all(math.isfinite(v) for v in box) else None
 
@@ -159,10 +190,11 @@ def _face_from_item(item: object, kind: str) -> FaceAge:
     bbox = item.get("bbox")
     if years is None or not isinstance(bbox, (list, tuple)) or len(bbox) != 4:
         raise AgeUnavailable(f"age check returned a {kind} without an estimate")
-    try:
-        box = (float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3]))
-    except (TypeError, ValueError) as exc:
-        raise AgeUnavailable("age check returned a malformed bbox") from exc
+    # NaN or infinity (JSON carries both, and float() reads "nan") is no place: every geometry test against it is
+    # False, so the overlap rule would never find an exposure on this face.
+    box = _box(bbox)
+    if box is None:
+        raise AgeUnavailable("age check returned a malformed bbox")
     return FaceAge(age_estimate_years=years, bbox=box)
 
 
@@ -185,7 +217,9 @@ def _reading_from_payload(payload: object) -> AgeRecord:
 
     Curator 0.10 ``POST /faces?body=true`` returns body-only ages in ``people``.
     Those must feed ``minor_exposed``: a faceless minor is still a minor.
-    ``people_check`` other than ``ok`` means an empty list is not "none found".
+    ``people_check`` other than ``ok`` means an empty list is not "none found", and
+    neither field at all means the body pass never ran (an older curator, or a proxy
+    that dropped them): darkroom always asks for it, so that is no check either.
     A matched person duplicates a face, so it adds no estimate to ``faces``; it is
     kept in ``people`` with its ``face_index`` for the overlap rule. An unmatched
     person with no estimate makes the whole check unavailable, as a face with none
@@ -197,6 +231,9 @@ def _reading_from_payload(payload: object) -> AgeRecord:
     if payload.get("source", "mivolo") != "mivolo":
         raise AgeUnavailable(f"age check source was {payload.get('source')!r}, not mivolo")
     check = payload.get("people_check")
+    if check is not None and not isinstance(check, str):
+        # A list or an object here would raise TypeError from the set lookup below, not AgeUnavailable.
+        raise AgeUnavailable("age check returned a malformed people_check")
     if check in _PEOPLE_CHECK_FAILED:
         detail = payload.get("people_error") or check
         raise AgeUnavailable(f"people check {check}: {detail}")
@@ -209,7 +246,11 @@ def _reading_from_payload(payload: object) -> AgeRecord:
     faces = [_face_from_item(item, "face") for item in payload["faces"]]
     n_faces = len(faces)
     if people is None:
-        return AgeRecord(faces=faces)
+        if check == "ok":
+            # The body pass ran but its results are missing: that is not "none found".
+            raise AgeUnavailable("people check ok but no people list")
+        # Asked for body=true and got faces only: a faceless minor would go unread, so this is no check.
+        raise AgeUnavailable("people check missing")
     if not isinstance(people, list):
         raise AgeUnavailable("age check returned a malformed people list")
     boxes: list[PersonAge] = []
@@ -258,7 +299,11 @@ class CuratorAgeEstimator:
         if check in _PEOPLE_CHECK_FAILED:
             detail = getattr(result, "people_error", None) or check
             raise AgeUnavailable(f"people check {check}: {detail}")
-        if check is not None and check != "ok":
+        if check is None:
+            # The body pass never ran (curator had no body detector), though the config asks for it: a faceless minor
+            # would go unread, so this is no check. The same rule as an HTTP answer without people_check.
+            raise AgeUnavailable("people check missing")
+        if check != "ok":
             raise AgeUnavailable(f"people check {check!r}")
         faces: list[FaceAge] = []
         for face in result.faces:
@@ -310,20 +355,30 @@ def age_status() -> AgeStatus:
     return AgeStatus(True)
 
 
-def default_estimator(age_url: str = "") -> tuple[AgeEstimator | None, AgeStatus]:
+def default_estimator(age_url: str = "", fallback_url: str = "") -> tuple[AgeEstimator | None, AgeStatus]:
     """Prefer curator over HTTP; fall back to the in-process extra when no URL is set.
 
     When a URL is set, the HTTP client is always returned. A failed boot probe
     must not disable the check for the process lifetime: ``/health`` re-probes,
     and ``estimate`` maps a down curator to :class:`AgeUnavailable` per image.
+
+    *fallback_url* is the suite-wide curator (``ARGUS_CURATOR_URL``). It is used
+    only when *age_url* is empty and the in-process extra cannot run, so it can
+    turn the check on and never replaces an estimator that works.
     """
     if age_url.strip():
-        status = remote_age_status(age_url)
-        if not status.available:
-            logger.info("age.unavailable", reason=status.reason)
-        return HttpAgeEstimator(age_url), status
+        return _remote_estimator(age_url)
     status = age_status()
+    if status.available:
+        return CuratorAgeEstimator(), status
+    if fallback_url.strip():
+        return _remote_estimator(fallback_url)
+    logger.info("age.unavailable", reason=status.reason)
+    return None, status
+
+
+def _remote_estimator(base_url: str) -> tuple[AgeEstimator, AgeStatus]:
+    status = remote_age_status(base_url)
     if not status.available:
         logger.info("age.unavailable", reason=status.reason)
-        return None, status
-    return CuratorAgeEstimator(), status
+    return HttpAgeEstimator(base_url), status

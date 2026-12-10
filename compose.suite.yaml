@@ -1,0 +1,22 @@
+# Optional: mount the suite settings file (argus_cortex.settings) into the darkroom container, read-only.
+#
+#   python -m argus_cortex.settings --init                # creates ~/.config/argus/suite.env, mode 600
+#   COMPOSE_FILE=compose.yaml:compose.suite.yaml          # in .env, or pass both files with -f
+#
+# A separate file because compose cannot make a bind mount optional: with it in compose.yaml, a host without a
+# suite file would not start. Anything set in .env or the environment still wins over the file.
+#
+# darkroom's image runs as its own unprivileged user (uid 10001), and argus-cortex 0.20 reads a file that other users
+# can read only when it is root-owned and in group `argus` (gid 8120), mode 640 (cortex ADR-0011). So the mounted file
+# must be `root:argus` 640, and the container joins gid 8120 below. `python -m argus_cortex.settings --container`
+# prints the setup. A file that is refused or cannot be read is the same as no file: a warning in the log, and unless
+# .env names SingGuard darkroom starts closed (503, see /health).
+services:
+  darkroom:
+    group_add: ["8120"]
+    volumes:
+      - type: bind
+        source: "${ARGUS_SUITE_ENV:-${HOME}/.config/argus/suite.env}"
+        target: /etc/argus/suite.env
+        read_only: true
+        bind: {create_host_path: false}

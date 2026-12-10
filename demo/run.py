@@ -8,6 +8,8 @@ use. Their verdicts are chosen by a harmless marker in the prompt, never by cont
 sexual or violent exists anywhere in this demo. The images are flat colour with a label.
 
 The age check is fake too: it reports a made-up estimate, so safelight can show how an estimate is worded.
+
+It is a demo only: it turns devmode on (``POST /purge``) and every backend is a fake.
 """
 
 from __future__ import annotations
