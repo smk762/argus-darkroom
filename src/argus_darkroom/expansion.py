@@ -82,10 +82,10 @@ class OllamaExpander:
         req = urllib.request.Request(
             url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}, method="POST"
         )
-        deadline = time.monotonic() + self.timeout
         try:
             with _OPENER.open(req, timeout=self.timeout) as resp:
-                raw = read_capped(resp, MAX_BODY_BYTES, deadline)
+                # From the headers: an answer that has arrived is read, and only a slow body is cut off.
+                raw = read_capped(resp, MAX_BODY_BYTES, time.monotonic() + self.timeout)
             if len(raw) > MAX_BODY_BYTES:
                 raise ExpansionError(f"Ollama answered with more than {MAX_BODY_BYTES} bytes")
             payload = json.loads(raw)

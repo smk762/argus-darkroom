@@ -7,7 +7,7 @@
 ``GET /models``           checkpoints (with family and LoRA counts), LoRAs, VAEs, ControlNets, workflows, defaults
 ``POST /preflight``       the text check alone, so a form can show a verdict before Generate
 ``POST /generate/stream`` SSE: ``preflight``, ``input_scan``, ``pose_scan``, ``pose``, ``queued``, ``progress``,
-                          ``scan``, ``complete``.
+                          ``scan``, ``pose_adherence``, ``complete``.
                           ``X-Argus-Priority`` picks the GPU lease class (``interactive`` by default)
 ``GET /records``          paged, filterable by outcome; ``GET /record/{id}``
 ``GET /image/{id}``       ids only, no path input; 404 with the record id when there is no stored image

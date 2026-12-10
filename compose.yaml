@@ -46,7 +46,9 @@ services:
       # GPU leases. Unset is no gating. With a broker URL, darkroom registers /app/gpu-tenant.yaml with argus-iris at
       # startup, and iris queues each render and expansion and may name the node to send it to; the fallback is used
       # while iris is down. In this container `lease` orders darkroom's own runs only: no lock directory is shared
-      # with the host.
+      # with the host. An explicit ARGUS_GPU_COORDINATOR in .env still wins (an .env copied from an older
+      # .env.example says `none` beside a placeholder broker URL: blank here, that URL would select the broker).
+      ARGUS_GPU_COORDINATOR: ${ARGUS_GPU_COORDINATOR:-}
       ARGUS_GPU_BROKER_URL: ${ARGUS_GPU_BROKER_URL:-}
       ARGUS_GPU_BROKER_TOKEN: ${ARGUS_GPU_BROKER_TOKEN:-}
       ARGUS_GPU_BROKER_FALLBACK: ${ARGUS_GPU_BROKER_FALLBACK:-lease}

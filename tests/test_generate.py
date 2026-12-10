@@ -441,6 +441,7 @@ def fake_detect(*ages: float | None):
 
     def detect(results, items, cfg, **kw):
         calls.append((results, items, cfg, kw))
+        results[0].people_check = "ok"  # the body pass ran and found nobody without a face
         for age in ages:
             attrs = FaceAttributes(age_years=age, age_source="mivolo") if age is not None else None
             results[0].faces.append(FaceDetection(bbox=[1, 2, 30, 40], det_score=0.9, attributes=attrs))
@@ -518,6 +519,12 @@ def test_the_in_process_check_keeps_matched_person_boxes() -> None:
 def test_an_unknown_people_check_makes_the_check_unavailable() -> None:
     with pytest.raises(AgeUnavailable, match="mystery"):
         CuratorAgeEstimator(fake_detect_people(check="mystery")).estimate(b"x")
+
+
+def test_an_in_process_check_whose_body_pass_never_ran_is_unavailable() -> None:
+    # Curator with no body detector leaves people_check None: a faceless minor would go unread, as over HTTP.
+    with pytest.raises(AgeUnavailable, match="people check missing"):
+        CuratorAgeEstimator(fake_detect_people(check=None)).estimate(b"x")
 
 
 def test_a_faceless_person_with_no_estimate_records_no_age_check(rig) -> None:
