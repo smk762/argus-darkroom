@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-10
+
 **For operators.** Existing configuration keeps working: every variable darkroom read before still wins. What can
 change on a host is listed under "Behaviour changes" below.
 
