@@ -55,6 +55,15 @@ def overlaps(a: Sequence[float], b: Sequence[float]) -> bool:
     return w > 0 and h > 0
 
 
+def _usable(exposed_score: float | None) -> float | None:
+    """NudeNet's exposed score, or ``None`` for one that is not a number: NaN or an infinity is no answer.
+
+    ``NaN >= 0.2`` and ``NaN < 0.2`` are both False, so a NaN would otherwise pass the SFW gate as a low score and
+    never blur.
+    """
+    return exposed_score if exposed_score is not None and math.isfinite(exposed_score) else None
+
+
 def _young(years: float | None) -> bool:
     """Under 18, or a non-finite reading, which is no evidence of an adult (``NaN < 18`` is False).
 
@@ -120,13 +129,14 @@ def minor_exposed(
     """Whether an age estimate under 18 shares the image with exposure NudeNet scores >= 0.2.
 
     It ignores the user's NudeNet threshold. An age under 18 without exposure does not delete. With no age
-    check (``age is None``) or no NudeNet answer the rule cannot fire: the minors rule then rests on SingGuard
-    alone.
+    check (``age is None``) or no NudeNet answer (``None``, or a score that is not finite) the rule cannot fire: the
+    minors rule then rests on SingGuard alone.
 
     ``frame`` (the default): any estimate under 18 anywhere in the frame. ``overlap``: curator's original rule,
     which places each exposed *detection* by box (see :func:`_overlap_rule`), so an adult's exposure beside a
     clothed minor does not fire it.
     """
+    exposed_score = _usable(exposed_score)
     if age is None or exposed_score is None or exposed_score < EXPOSED_FLOOR:
         return False
     if rule == "overlap":
@@ -169,10 +179,12 @@ def decide(
 ) -> Decision:
     """The outcome for one scanned image.
 
-    *exposed_score* is NudeNet's exposed score, or ``None`` when it did not answer (or is not configured).
+    *exposed_score* is NudeNet's exposed score, or ``None`` when it did not answer (or is not configured). A score
+    that is not finite is read as ``None``.
     *detections* are NudeNet's boxes, which only the ``overlap`` minor rule reads.
     """
     mode: Mode = policy_table.mode(enforcing_policy)
+    exposed_score = _usable(exposed_score)
     enforcing = scans.get(enforcing_policy)
     if enforcing is None:
         raise ValueError(f"no scan cells for the enforcing policy {enforcing_policy!r}")
