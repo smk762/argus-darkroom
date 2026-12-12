@@ -19,12 +19,14 @@ def assemble_prompt(user_prompt: str, expanded_prompt: str | None = None, trigge
     ``tasks`` is not the trigger, and ``Foo`` after ``foo`` is the same one.
     """
     body = (expanded_prompt if expanded_prompt is not None and expanded_prompt.strip() else user_prompt).strip()
-    extra: list[str] = []
+    parts = [body] if body else []
     for word in trigger_words:
         word = word.strip()
-        if word and not _has_phrase(", ".join((body, *extra)), word):
-            extra.append(word)
-    return ", ".join(part for part in (body, *extra) if part)
+        # Looked for in the prompt as it will be returned: with no body there is no separator before the first word,
+        # so a trigger word that is itself "," must not count as present on the strength of one.
+        if word and not _has_phrase(", ".join(parts), word):
+            parts.append(word)
+    return ", ".join(parts)
 
 
 def _has_phrase(text: str, phrase: str) -> bool:
