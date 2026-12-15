@@ -18,6 +18,7 @@ jobs:
   ci:
     uses: smk762/argus-ci/.github/workflows/python-ci.yml@9e68932e22d7dcaba7c0536e2385d20e6abcfdc0 # v1.0.0
     with:
+      python-versions: '["3.11", "3.12", "3.13"]'
       ruff-version: "0.15.16"
       test-extras: "dev"
 
