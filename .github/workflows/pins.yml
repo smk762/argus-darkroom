@@ -1,0 +1,36 @@
+name: pins
+
+# Every action this repo pins must be what was pinned (argus-ci ADR-0013, README "Versioning"):
+#   smk762/argus-ci by a release tag signed with the key in .bolt/argus-ci-release-signers (our own copy: the check
+#   must not take the key from the commit it is checking), with that tag's BLAKE3 tree digest matching;
+#   every third-party action by its BLAKE3 digest in .bolt/pins.lock.
+# A Dependabot bump of a third-party action fails here (MISSING PIN, exit 1) until `git bolt lock` is committed on
+# its branch. Exit 2 means a SHA we already locked now has different contents: stop and investigate.
+
+on:
+  pull_request:
+  push:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      # git-bolt 2.0.0, the reproducible static Linux build from its GitHub release, checked by SHA-256.
+      GIT_BOLT_URL: https://github.com/servil-software-factory/git-bolt/releases/download/v2.0.0%2Bblake3-929b0f7553d6b4df867bf0203964b54a742fc7328d7d06317cd391e39277bab0/git-bolt-x86_64-unknown-linux-gnu
+      GIT_BOLT_SHA256: dd435290f1fe18f1a8b9b38f45f39a7d21119703d767df23428c5ff44443f8ac
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install git-bolt
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/git-bolt" "$GIT_BOLT_URL"
+          echo "$GIT_BOLT_SHA256  $RUNNER_TEMP/git-bolt" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/git-bolt"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - run: git config --global gpg.ssh.allowedSignersFile "$GITHUB_WORKSPACE/.bolt/argus-ci-release-signers"
+      - run: git bolt verify pins
