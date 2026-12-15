@@ -1,0 +1,3 @@
+# Release-signing key for smk762/argus-ci (ADR-0013). SSH allowed_signers format: a consumer copies this file
+# into its own repo and points gpg.ssh.allowedSignersFile at that copy, never at the argus-ci commit it verifies.
+release@argus-ci namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDL7Mp/5EeFJ35lblfSJcDbpdQm+SjCht9BInql2zXLW argus-ci release signing

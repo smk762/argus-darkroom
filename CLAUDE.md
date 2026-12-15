@@ -30,6 +30,8 @@ uv run --no-sync argus-darkroom schema --check   # after any change to models.py
   safelight's `types.ts` in step.
 - Tests use fake servers on real sockets (`tests/fakes.py`, `tests/fake_comfyui.py`, `tests/rig.py`). Prefer extending
   them to mocking.
+- A Dependabot PR that bumps a third-party action fails `pins` (`MISSING PIN`) until you read the upstream diff
+  between the two SHAs and commit `git bolt lock`'s change to `.bolt/pins.lock` on its branch (argus-ci ADR-0013).
 - `scripts/` and `comfyui/` are run or installed by hand (see their docstrings); neither is a test or in the package.
 
 ## Branches
