@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Property tests (#128, [Hypothesis](https://hypothesis.readthedocs.io/), a dev dependency): the outcome table against
+  a model of it for any policies, score, age record and minor rule; curator's age reply; the prompt, its frame and the
+  expansion; capped HTTP reads; record ids; and a state machine over the record store. CI runs a fixed set of examples,
+  a local run new ones, and `HYPOTHESIS_PROFILE=deep` a long hunt. Their rows are in `INVARIANTS.md`.
+
+### Fixed
+
+- **Outcome: a NudeNet score that is not a finite number is no score.** `decide` and `minor_exposed` now read NaN or
+  an infinity exactly like a missing score (`None`): under an SFW policy the image is omitted (`sfw-unchecked`), under
+  an NSFW policy it is blurred, and the minor-exposed rule does not fire on it (it rests on SingGuard, as with no
+  NudeNet answer). Before, NaN compared false against both the SFW floor and the blur threshold, so it was read as a
+  low score. argus-cortex's NudeNet client already drops such scores, so no run through it changes.
+- A LoRA trigger word made only of the separator (`,`) is no longer taken as present when the prompt is empty and an
+  earlier trigger word was added; the final prompt now carries every trigger word, and assembling it again changes
+  nothing.
+
 ### Changed
 
 - Package metadata: PyPI keywords and Trove `Topic ::` classifiers, so PyPI lists the package under its subject. They reach PyPI with the next release.

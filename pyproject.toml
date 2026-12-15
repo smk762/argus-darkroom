@@ -55,7 +55,8 @@ age = ["argus-curator[faces]>=0.26,<0.27"]
 # and raises when neither client is installed, so testing the server needs it.
 # argus-curator (no faces) gives the tests curator's result models for a fake detect_faces.
 # server and cli are here because the server and CLI tests import FastAPI and Typer.
-dev = ["argus-darkroom[server,cli]", "argus-curator>=0.26,<0.27", "pytest>=8.0", "pytest-asyncio>=0.23", "ruff==0.15.16", "httpx2>=2.7"]
+# hypothesis runs the property tests (tests/test_*_properties.py, tests/test_store_model.py).
+dev = ["argus-darkroom[server,cli]", "argus-curator>=0.26,<0.27", "pytest>=8.0", "pytest-asyncio>=0.23", "hypothesis>=6.100", "ruff==0.15.16", "httpx2>=2.7"]
 
 [project.scripts]
 argus-darkroom = "argus_darkroom.cli:app"
