@@ -51,6 +51,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_REF: ${{ github.base_ref }}
           HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
           # The checkout above is the base on pull_request_target. Fetch the head and read it.
           # Nothing from that tree is executed.
@@ -60,9 +61,11 @@ jobs:
           fi
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ] || [ "$GITHUB_EVENT_NAME" = "pull_request_target" ]; then
             git fetch --no-tags --depth=1 origin "$BASE_SHA"
-            # A release pull request is dev into main. Its head is the reviewed commit, so a
-            # trust-root change that already landed on dev is not a pull request supplying its own key.
-            if [ "$BASE_REF" = "main" ] && [ "$HEAD_REF" = "dev" ]; then
+            # A release pull request is this repository's dev into main. github.head_ref is
+            # only the branch name, so a fork branch named dev must not take this path.
+            # Its head is the reviewed commit, so a trust-root change that already landed
+            # on dev is not a pull request supplying its own key.
+            if [ "$BASE_REF" = "main" ] && [ "$HEAD_REF" = "dev" ] && [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ]; then
               trust="HEAD"
             else
               trust="$BASE_SHA"
