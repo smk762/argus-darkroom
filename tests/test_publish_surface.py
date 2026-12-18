@@ -68,8 +68,10 @@ def test_the_pin_check_does_not_trust_the_commit_it_checks() -> None:
     assert (
         text.count('[ "$GITHUB_EVENT_NAME" = "pull_request" ] || [ "$GITHUB_EVENT_NAME" = "pull_request_target" ]') == 2
     )
-    # A release is dev into main. Refusing it because main's trust root is older blocks the release.
-    assert '[ "$BASE_REF" = "main" ] && [ "$HEAD_REF" = "dev" ]' in text
+    # A release is this repository's dev into main. Refusing it because main's trust root
+    # is older blocks the release. A fork branch named dev is not that release.
+    assert "github.event.pull_request.head.repo.full_name" in text
+    assert '[ "$BASE_REF" = "main" ] && [ "$HEAD_REF" = "dev" ] && [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ]' in text
 
 
 def test_the_demo_refuses_a_non_loopback_bind_without_an_opt_in(monkeypatch, tmp_path) -> None:
