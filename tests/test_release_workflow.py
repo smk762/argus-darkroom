@@ -67,13 +67,31 @@ def test_the_image_is_tagged_latest_only_when_release_tag_says_so() -> None:
     assert latest == ["type=raw,value=latest,enable=${{ needs.release-tag.outputs.latest == 'true' }}"]
 
 
+def jobs_that_can_mint_oidc(jobs: dict) -> set[str]:
+    """Job names whose permissions grant ``id-token``. A non-mapping, including ``write-all``, is a failure:
+    ``"id-token" in "write-all"`` is false, so a substring check would miss a job that can mint a token."""
+    may = set()
+    for name, job in jobs.items():
+        permissions = job.get("permissions", {})
+        if not isinstance(permissions, dict):
+            raise AssertionError(f"{name} permissions must be a mapping, not {permissions!r}")
+        if "id-token" in permissions:
+            may.add(name)
+    return may
+
+
 def test_only_the_pypi_jobs_can_mint_an_oidc_token() -> None:
     workflow = yaml.safe_load(WORKFLOW.read_text())
     assert workflow["permissions"] == {"contents": "read"}
-    may = {name for name, job in JOBS.items() if "id-token" in (job.get("permissions") or {})}
+    may = jobs_that_can_mint_oidc(JOBS)
     assert may == {"publish-testpypi", "publish-pypi"}
     for name in may:
         assert JOBS[name]["permissions"] == {"id-token": "write"}
+
+
+def test_write_all_is_not_a_way_around_the_oidc_guard() -> None:
+    with pytest.raises(AssertionError, match="mapping"):
+        jobs_that_can_mint_oidc({"loose": {"permissions": "write-all"}})
 
 
 def test_the_image_is_built_from_the_commit_its_revision_label_names() -> None:

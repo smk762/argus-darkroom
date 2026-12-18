@@ -60,7 +60,9 @@ def scan_sets(draw: st.DrawFn, policies: tuple[str, ...] = ()) -> tuple[str, dic
     enforcing = draw(
         st.sampled_from(policies) if policies else st.one_of(st.sampled_from(SFW), st.sampled_from(POLICIES))
     )
-    advisory = draw(st.lists(st.sampled_from([p for p in POLICIES if p != enforcing]), unique=True, max_size=2))
+    # Advisory scans stay inside the caller's policy restriction. An empty pool is "no advisory", not a draw.
+    pool = [p for p in (policies or POLICIES) if p != enforcing]
+    advisory = draw(st.lists(st.sampled_from(pool), unique=True, max_size=2)) if pool else []
     scans = {p: ScanCells(isolated=draw(cells()), with_prompt=draw(cells())) for p in (enforcing, *advisory)}
     return enforcing, scans
 
@@ -330,6 +332,13 @@ def test_a_box_overlaps_itself_and_not_its_neighbour(box: Box) -> None:
     assert overlaps(box, box)
     assert not overlaps(box, (x + w, y, w, h)) and not overlaps(box, (x, y + h, w, h))
     assert overlaps(box, (x + w - 1.0, y + h - 1.0, w, h))
+
+
+@given(scan_sets(SFW))
+def test_an_sfw_draw_never_adds_a_policy_outside_that_set(picked) -> None:
+    enforcing, scans = picked
+    assert enforcing in SFW
+    assert set(scans) <= set(SFW)
 
 
 def test_the_models_policies_cover_both_modes() -> None:

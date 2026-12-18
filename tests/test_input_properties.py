@@ -120,12 +120,14 @@ def test_an_age_reply_is_read_whole_or_refused(payload: object) -> None:
             assert 0 <= person.face_index < len(payload["faces"])
 
     # Nothing with an estimate is dropped: every face in the reply, then every person with no face.
-    unmatched = [p for p in payload["people"] if p.get("face_index") is None]
+    unmatched = [p for p in payload["people"] if isinstance(p, dict) and p.get("face_index") is None]
     assert len(reading.faces) == len(payload["faces"]) + len(unmatched)
-    assert [p for p in reading.people if p.face_index is None] == [
-        p.model_copy(update={"face_index": None}) for p in reading.people if p.face_index is None
-    ]
-    assert len([p for p in reading.people if p.face_index is None]) == len(unmatched)
+    got = [p for p in reading.people if p.face_index is None]
+    assert len(got) == len(unmatched)
+    for person, item in zip(got, unmatched, strict=True):
+        assert tuple(person.bbox) == tuple(item["bbox"])
+        years = item.get("age_estimate_years")
+        assert person.age_estimate_years == (float(years) if _is_estimate(years) else None)
     for item in [*payload["faces"], *unmatched]:
         assert _is_estimate(item.get("age_estimate_years"))
 

@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import io
+import ipaddress
 import re
 import shutil
 import sys
@@ -163,9 +164,35 @@ def reply(body: dict) -> str:
     return f"{body['messages'][-1]['content']}, soft window light, 35mm photo, shallow depth of field"
 
 
+def host_is_loopback(host: str) -> bool:
+    """True for localhost and a loopback address. A name that is not an address is not loopback."""
+    name = host.strip().strip("[]")
+    if name.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(name).is_loopback
+    except ValueError:
+        return False
+
+
+def require_loopback_or_opt_in(host: str, allow_non_loopback: bool) -> None:
+    """The demo turns devmode and NSFW on, and its write routes have no auth. It stays on loopback unless asked."""
+    if host_is_loopback(host) or allow_non_loopback:
+        return
+    raise SystemExit(
+        f"refusing to listen on {host}: the demo turns devmode and NSFW policies on and its write "
+        "routes have no auth. Pass --allow-non-loopback to bind there anyway."
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument(
+        "--allow-non-loopback",
+        action="store_true",
+        help="listen on a non-loopback --host anyway (devmode and NSFW stay on, and write routes have no auth)",
+    )
     parser.add_argument("--port", type=int, default=8106)
     parser.add_argument(
         "--cors-origin", action="append", help="a UI origin allowed to write (repeatable; default: safelight's ports)"
@@ -181,6 +208,7 @@ def main() -> None:
     parser.add_argument("--latency", type=float, default=0.4, help="seconds each fake SingGuard answer takes")
     parser.add_argument("--step-delay", type=float, default=0.1, help="seconds each fake ComfyUI step takes")
     args = parser.parse_args()
+    require_loopback_or_opt_in(args.host, args.allow_non_loopback)
 
     if args.fresh:
         shutil.rmtree(args.data, ignore_errors=True)

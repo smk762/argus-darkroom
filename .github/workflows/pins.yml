@@ -8,7 +8,12 @@ name: pins
 # its branch. Exit 2 means a SHA we already locked now has different contents: stop and investigate.
 
 on:
+  # pull_request runs the workflow from the pull request, so that copy can delete the check.
+  # pull_request_target runs this file from the base branch, which a pull request cannot replace.
+  # The checkout below is the PR head, and the job only runs git-bolt against those files.
+  # It does not execute code from the pull request.
   pull_request:
+  pull_request_target:
   push:
     branches: [dev, main]
 
@@ -25,6 +30,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # pull_request_target otherwise checks out the base. The head is the commit under check.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Install git-bolt
         run: |
@@ -42,7 +49,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ] || [ "$GITHUB_EVENT_NAME" = "pull_request_target" ]; then
             git fetch --no-tags --depth=1 origin "$BASE_SHA"
             trust="$BASE_SHA"
             if ! git diff --quiet "$trust" -- .bolt/argus-ci-release-signers .bolt/policy; then
@@ -54,7 +61,7 @@ jobs:
           fi
           git show "$trust:.bolt/argus-ci-release-signers" > "$RUNNER_TEMP/argus-ci-release-signers"
           git config --global gpg.ssh.allowedSignersFile "$RUNNER_TEMP/argus-ci-release-signers"
-          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ] || [ "$GITHUB_EVENT_NAME" = "pull_request_target" ]; then
             git show "$trust:.bolt/policy" > .bolt/policy
           fi
           git bolt verify pins
