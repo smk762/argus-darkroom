@@ -138,7 +138,9 @@ class RecordStore:
             return None
         try:
             return GenerationRecord.model_validate_json(self.record_path(record_id).read_text(encoding="utf-8"))
-        except FileNotFoundError:
+        except (OSError, ValueError, json.JSONDecodeError):
+            # The same skip as page(): a missing, unreadable or schema-drifted file is not a record.
+            # Letting ValidationError or UnicodeDecodeError out makes GET /record/{id} a 500.
             return None
 
     def page(

@@ -745,14 +745,19 @@ class Engine:
     # -- the pose ---------------------------------------------------------------------------------------
 
     def pose_control(
-        self, request: GenerateRequest, prepared: Prepared, priority: PriorityClass = gpu.DEFAULT_PRIORITY
+        self,
+        request: GenerateRequest,
+        prepared: Prepared,
+        priority: PriorityClass = gpu.DEFAULT_PRIORITY,
+        pose_scan: InputScanRecord | None = None,
     ) -> PoseControl:
         """The skeleton a pose request renders from, drawn by argus-puppet at the generation's size.
 
-        For a photo, call it only after the photo passed its scan (:meth:`check_input`): puppet first reads the
+        For a photo, *pose_scan* must be that photo's passed scan (:meth:`check_input`): puppet first reads the
         people's keypoints from it, and this is the first time the photo leaves darkroom for anything but a guard.
-        Given keypoints are drawn as they are. Only keypoints go into the drawing, and what comes back is checked to
-        be a drawing (``images.load_control``), so the ControlNet never sees a picture.
+        A direct caller that omits the scan is refused before the photo is sent. Given keypoints are drawn as they
+        are. Only keypoints go into the drawing, and what comes back is checked to be a drawing
+        (``images.load_control``), so the ControlNet never sees a picture.
 
         Raises :class:`PoseUnavailable` (puppet did not answer usefully, or found nobody) or :class:`UnreadableImage`
         (what it drew is not a skeleton of the generation's size).
@@ -763,6 +768,8 @@ class Engine:
         asked = request.pose
         estimator: PoseEstimatorRef | None = None
         if prepared.pose is not None:
+            if pose_scan is None or pose_scan.outcome != "passed":
+                raise RequestError("a pose photo is read only after its scan passed (Engine.check_input)")
             photo = prepared.pose.record
             frame = (photo.width, photo.height)
             read = self.puppet.read(prepared.pose.png, frame, priority)
@@ -956,7 +963,7 @@ class Engine:
                     failure = POSE_REFUSAL + (verdict.reason or verdict.outcome)
             if failure is None:
                 try:
-                    control = self.pose_control(request, prepared, priority)
+                    control = self.pose_control(request, prepared, priority, guard_record.pose_input)
                 except (PoseUnavailable, UnreadableImage) as exc:
                     failure = POSE_FAILURE + str(exc)
             if failure is not None or control is None:

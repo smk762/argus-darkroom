@@ -3,7 +3,9 @@
 #   cp .env.example .env   # then edit
 #   docker compose up --build
 #
-# Both ports are published on 127.0.0.1 only: darkroom is not for public hosting.
+# Both ports are published on 127.0.0.1 only. The bind is written here, not taken from an
+# environment variable: a bare port in that variable would publish on every interface, and
+# darkroom is not for public hosting.
 
 services:
   darkroom:
@@ -11,7 +13,7 @@ services:
     build: .
     restart: unless-stopped
     ports:
-      - "${DARKROOM_PUBLISH:-127.0.0.1:8106}:8106"
+      - "127.0.0.1:8106:8106"
     # What argus-iris's directory reads to find this service (argus-cortex's service labels).
     labels:
       argus.peer: darkroom
@@ -69,7 +71,7 @@ services:
         NEXT_PUBLIC_DARKROOM_URL: ${DARKROOM_PUBLIC_URL:-http://localhost:8106}
     restart: unless-stopped
     ports:
-      - "${SAFELIGHT_PUBLISH:-127.0.0.1:3000}:3097"
+      - "127.0.0.1:3000:3097"
     depends_on:
       darkroom:
         condition: service_healthy

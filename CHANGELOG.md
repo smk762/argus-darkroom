@@ -177,12 +177,8 @@ change on a host is listed under "Behaviour changes" below.
 - **The server registers with iris at startup** (`argus_cortex.gpu.aregistered` in its lifespan), keeps it
   registered, and signs off at shutdown, so the broker knows darkroom's kinds before its first lease. It never holds
   up startup, and does nothing without a broker URL.
-- argus-cortex is pinned `>=0.15,<0.16`, and argus-curator, in the `age` and `dev` extras, `>=0.23,<0.24`: curator
-  0.22 caps cortex below 0.15, so this needs the curator release on cortex 0.15.
 - Record ids are checked by argus-cortex's `fs.safe_name` (ai-code-auditor#60), with darkroom's own pattern (32
-  lowercase hex characters) in place of its default, so the check is exactly as strict as before. argus-cortex is
-  pinned `>=0.14,<0.15`, and argus-curator, in the `age` and `dev` extras, `>=0.22,<0.23`, the curator
-  release on cortex 0.14.
+  lowercase hex characters) in place of its default, so the check is exactly as strict as before.
 
 ## [0.3.0] - 2026-11-19
 
