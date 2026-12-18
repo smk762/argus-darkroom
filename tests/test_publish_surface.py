@@ -65,7 +65,9 @@ def test_the_pin_check_does_not_trust_the_commit_it_checks() -> None:
     # event too. Treating only pull_request as untrusted would verify the head against itself.
     assert "pull_request_target:" in text
     assert "github.event.pull_request.head.sha" in text
-    assert text.count('[ "$GITHUB_EVENT_NAME" = "pull_request" ] || [ "$GITHUB_EVENT_NAME" = "pull_request_target" ]') == 2
+    assert (
+        text.count('[ "$GITHUB_EVENT_NAME" = "pull_request" ] || [ "$GITHUB_EVENT_NAME" = "pull_request_target" ]') == 2
+    )
 
 
 def test_the_demo_refuses_a_non_loopback_bind_without_an_opt_in(monkeypatch, tmp_path) -> None:
@@ -78,6 +80,7 @@ def test_the_demo_refuses_a_non_loopback_bind_without_an_opt_in(monkeypatch, tmp
         "argv",
         ["run.py", "--host", "0.0.0.0", "--data", str(tmp_path), "--latency", "0", "--step-delay", "0"],
     )
+
     def served(*args, **kwargs):
         raise SystemExit("uvicorn")
 
