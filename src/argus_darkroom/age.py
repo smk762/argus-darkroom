@@ -341,9 +341,7 @@ class CuratorAgeEstimator:
                 matched = _matched_person(person.bbox, body_years, face_index, n_faces)
                 if matched is None:
                     placed = (
-                        isinstance(face_index, int)
-                        and not isinstance(face_index, bool)
-                        and 0 <= face_index < n_faces
+                        isinstance(face_index, int) and not isinstance(face_index, bool) and 0 <= face_index < n_faces
                     )
                     if body_years is not None and not placed:
                         raise AgeUnavailable("MiVOLO gave an age for a person it could not place")
