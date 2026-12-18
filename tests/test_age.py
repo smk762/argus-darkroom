@@ -113,7 +113,7 @@ def test_a_person_with_an_estimate_that_cannot_be_placed_is_unavailable() -> Non
         HttpAgeEstimator(fake.url).read(b"x")
 
 
-def test_a_person_with_no_estimate_and_no_face_is_unavailable() -> None:
+def test_a_person_whose_face_index_is_out_of_range_is_unavailable() -> None:
     # An index that points at no face, with no estimate either, is an unread person. Dropping it would
     # let the frame pass as if that person were not there.
     person = {"age_estimate_years": None, "bbox": [0, 0, 10, 20], "face_index": 5}
@@ -473,3 +473,18 @@ def test_another_error_does_not_mention_the_token(monkeypatch) -> None:
     assert fake.authorizations == [f"Bearer {token}"]
     assert token not in str(caught.value)
     assert token not in repr(caught.value)
+
+
+def test_a_token_split_by_the_error_cut_is_still_redacted(monkeypatch) -> None:
+    token = "curator-token-sentinel-9f3a"
+    monkeypatch.setenv("ARGUS_CURATOR_API_TOKEN", token)
+    # The old cut kept 200 characters, so a token that starts at character 190 left a prefix behind.
+    body = ("x" * 190 + token).encode()
+    with (
+        FakeFaces(status=500, answer=body) as fake,
+        pytest.raises(AgeUnavailable) as caught,
+    ):
+        HttpAgeEstimator(fake.url).estimate(b"x")
+    message = str(caught.value)
+    assert token not in message
+    assert token[:10] not in message

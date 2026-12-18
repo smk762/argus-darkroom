@@ -485,7 +485,7 @@ def fake_detect_people(*people: tuple[float | None, int | None, str | None], che
     return detect
 
 
-def test_a_body_with_no_estimate_and_no_face_is_unavailable() -> None:
+def test_a_body_whose_face_index_is_out_of_range_is_unavailable() -> None:
     from types import SimpleNamespace
 
     from argus_curator.models import FaceAttributes, FaceDetection
