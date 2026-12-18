@@ -32,10 +32,12 @@ jobs:
           echo "$GIT_BOLT_SHA256  $RUNNER_TEMP/git-bolt" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/git-bolt"
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-      # The signer key and pins.lock are the trust root. A pull request is the commit under
-      # check, so both are taken from the base branch, and a pull request that edits them
-      # does not get to verify itself. Lock updates land when the base has them, after review.
-      # A push to dev or main is that reviewed commit, so it uses the files in HEAD.
+      # The signer key and .bolt/policy are the trust root. A pull request is the commit
+      # under check, so both are taken from the base: a pull request that replaces the key
+      # or the policy does not get to verify itself. pins.lock is not that root. A third-party
+      # bump fails here (MISSING PIN) until `git bolt lock` is committed on the branch, and
+      # this job then verifies that lock. A push to dev or main is the reviewed commit, so it
+      # uses the files in HEAD.
       - name: Verify pins against the trusted root
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -43,8 +45,8 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
             git fetch --no-tags --depth=1 origin "$BASE_SHA"
             trust="$BASE_SHA"
-            if ! git diff --quiet "$trust" -- .bolt/argus-ci-release-signers .bolt/pins.lock .bolt/policy; then
-              echo "The pin trust root differs from the base. This job does not verify a pull request against a trust root the pull request supplies." >&2
+            if ! git diff --quiet "$trust" -- .bolt/argus-ci-release-signers .bolt/policy; then
+              echo "The pin trust root differs from the base. This job does not verify a pull request against a signer key or a policy the pull request supplies." >&2
               exit 1
             fi
           else
@@ -53,7 +55,6 @@ jobs:
           git show "$trust:.bolt/argus-ci-release-signers" > "$RUNNER_TEMP/argus-ci-release-signers"
           git config --global gpg.ssh.allowedSignersFile "$RUNNER_TEMP/argus-ci-release-signers"
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
-            git show "$trust:.bolt/pins.lock" > .bolt/pins.lock
             git show "$trust:.bolt/policy" > .bolt/policy
           fi
           git bolt verify pins

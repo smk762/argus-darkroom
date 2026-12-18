@@ -36,8 +36,15 @@ def test_the_pin_check_does_not_trust_the_commit_it_checks() -> None:
     text = (ROOT / ".github/workflows/pins.yml").read_text()
     assert "GITHUB_WORKSPACE/.bolt/argus-ci-release-signers" not in text
     assert "github.event.pull_request.base.sha" in text
-    assert "argus-ci-release-signers" in text
-    assert "pins.lock" in text
+    assert 'git show "$trust:.bolt/argus-ci-release-signers"' in text
+    assert 'git show "$trust:.bolt/policy"' in text
+    # The lock is committed on the branch under review (CLAUDE.md). Replacing it with the
+    # base copy, or refusing the job because it differs, means a reviewed pin update can
+    # never go green.
+    assert 'git show "$trust:.bolt/pins.lock"' not in text
+    diff_line = next(line for line in text.splitlines() if "git diff --quiet" in line)
+    assert "argus-ci-release-signers" in diff_line and ".bolt/policy" in diff_line
+    assert "pins.lock" not in diff_line
 
 
 def test_the_agent_pack_rule_is_not_an_always_applied_remote_follow() -> None:
