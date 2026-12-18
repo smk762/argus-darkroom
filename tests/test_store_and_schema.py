@@ -58,6 +58,18 @@ def test_an_id_with_a_trailing_newline_is_refused(tmp_path) -> None:
         store.record_path(record_id + "\n")
 
 
+def test_load_of_a_corrupt_record_is_none(tmp_path) -> None:
+    store = RecordStore(tmp_path)
+    good = record()
+    store.save(good)
+    record_id = new_id()
+    (tmp_path / f"{record_id}.json").write_text("{not json")
+    assert store.load(record_id) is None
+    assert store.load(good.id) == good
+    (tmp_path / f"{new_id()}.json").write_bytes(b"\xff\xfe not text")
+    assert store.page()[1] == 1
+
+
 def test_unreadable_files_are_skipped(tmp_path) -> None:
     store = RecordStore(tmp_path)
     store.save(record())

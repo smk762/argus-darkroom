@@ -181,6 +181,7 @@ class FakeFaces:
         health_status: int = 200,
         cut_short: bool = False,
         drip: float = 0.0,
+        answer: bytes | None = None,
     ) -> None:
         self.faces = faces or []
         self.drip = drip  # seconds between the bytes of every answer
@@ -193,6 +194,7 @@ class FakeFaces:
         self.health = health if health is not None else {"status": "ok", "faces": True, "mivolo": True}
         self.status = status
         self.health_status = health_status
+        self.answer = answer  # when set, POST returns these bytes instead of a faces payload
         self.posts: list[bytes] = []
         self.paths: list[str] = []
         self.authorizations: list[str | None] = []  # each POST's Authorization header, None when absent
@@ -222,7 +224,7 @@ class FakeFaces:
                 if not fake.omit_people_check:
                     payload["people_check"] = fake.people_check
                     payload["people_error"] = fake.people_error
-                data = json.dumps(payload).encode()
+                data = fake.answer if fake.answer is not None else json.dumps(payload).encode()
                 self.send_response(fake.status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))

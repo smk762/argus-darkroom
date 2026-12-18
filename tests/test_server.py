@@ -357,6 +357,19 @@ def test_models_skips_the_parts_of_a_diffusers_folder(tmp_path) -> None:
     assert ModelLibrary(tmp_path).names("checkpoint") == ["sdxl/a/a.safetensors", "whole.safetensors"]
 
 
+def test_a_model_name_cannot_leave_its_folder(tmp_path) -> None:
+    from argus_darkroom.request import RequestError
+
+    root = tmp_path / "models" / "loras"
+    root.mkdir(parents=True)
+    (root / "inside.safetensors").write_bytes(b"y")
+    library = ModelLibrary(tmp_path / "models")
+    assert library.path("lora", "inside.safetensors") == (root / "inside.safetensors").resolve()
+    for name in ("../secret.safetensors", "/etc/passwd", "a\x00b.safetensors", "a\\b.safetensors", ""):
+        with pytest.raises(RequestError):
+            library.path("lora", name)
+
+
 def test_models_lists_only_names_that_can_be_used(tmp_path) -> None:
     store, root = tmp_path / "shared", tmp_path / "models" / "loras"
     store.mkdir()
@@ -567,6 +580,16 @@ def test_other_outcomes_without_an_image_answer_404(rig, outcome) -> None:
     assert record["outcome"] == outcome
     r = c.get(f"/image/{record['id']}")
     assert r.status_code == 404 and r.json()["record_id"] == record["id"]
+
+
+def test_a_corrupt_record_answers_404_not_500(rig) -> None:
+    c = client(rig)
+    record_id = "ab" * 16
+    (rig.out / f"{record_id}.json").write_text("{not json")
+    assert c.get(f"/record/{record_id}").status_code == 404
+    assert c.get(f"/image/{record_id}").status_code == 404
+    assert c.delete(f"/record/{record_id}").status_code == 404
+    assert c.get("/records").status_code == 200
 
 
 @pytest.mark.parametrize("bad", ["nope", "../etc/passwd", "..%2f..%2fetc%2fpasswd", "a" * 32, "A" * 32, "%00"])

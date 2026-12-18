@@ -152,6 +152,12 @@ class HttpAgeEstimator:
                 except (HTTPException, OSError, ValueError):
                     detail = ""
             hint = _TOKEN_HINT if exc.code in (401, 503) else ""
+            # The body is the server's text. If it echoes the bearer token, that must not reach the message.
+            auth = req.get_header("Authorization") or ""
+            if auth.lower().startswith("bearer "):
+                secret = auth.split(" ", 1)[1].strip()
+                if secret:
+                    detail = detail.replace(secret, "[redacted]")
             raise AgeUnavailable(f"age check returned HTTP {exc.code}: {detail}{hint}") from exc
         except (urllib.error.URLError, HTTPException, OSError, TimeoutError, ValueError) as exc:
             # ValueError covers a body that is not JSON; HTTPException one that is cut short.
@@ -259,8 +265,16 @@ def _reading_from_payload(payload: object) -> AgeRecord:
             raise AgeUnavailable("age check returned a malformed person")
         if item.get("face_index") is not None:
             matched = _matched_person(item.get("bbox"), item.get("age_estimate_years"), item["face_index"], n_faces)
-            if matched is not None:
-                boxes.append(matched)
+            if matched is None:
+                # A bad box on a real face is dropped: the face still carries the age, and the overlap rule
+                # then treats that face as having no body. An index that points at no face, with an estimate
+                # of its own, would throw that estimate away, so the check is unavailable instead.
+                index = item["face_index"]
+                placed = isinstance(index, int) and not isinstance(index, bool) and 0 <= index < n_faces
+                if _years(item.get("age_estimate_years")) is not None and not placed:
+                    raise AgeUnavailable("age check returned a person it could not place")
+                continue
+            boxes.append(matched)
             continue
         person = _face_from_item(item, "person")
         faces.append(person)
@@ -321,18 +335,25 @@ class CuratorAgeEstimator:
         for person in getattr(result, "people", None) or []:
             face_index = getattr(person, "face_index", None)
             if face_index is not None:
-                body_years = getattr(person, "age_years", None)
+                body_years = _years(getattr(person, "age_years", None))
                 if getattr(person, "age_source", None) not in (None, "mivolo"):
                     body_years = None
                 matched = _matched_person(person.bbox, body_years, face_index, n_faces)
-                if matched is not None:
-                    people.append(matched)
+                if matched is None:
+                    placed = (
+                        isinstance(face_index, int) and not isinstance(face_index, bool) and 0 <= face_index < n_faces
+                    )
+                    if body_years is not None and not placed:
+                        raise AgeUnavailable("MiVOLO gave an age for a person it could not place")
+                    continue
+                people.append(matched)
                 continue
-            body_years = getattr(person, "age_years", None)
+            body_years = _years(getattr(person, "age_years", None))
             if getattr(person, "age_source", None) not in (None, "mivolo"):
                 body_years = None
-            if body_years is None or not math.isfinite(body_years) or body_years < 0:
+            if body_years is None:
                 # As for a face: an unmatched person with no estimate could be a minor.
+                # A non-numeric age is no estimate either: math.isfinite on a string would raise instead.
                 raise AgeUnavailable("MiVOLO gave no age for a detected person")
             x, y, w, h = person.bbox
             faces.append(FaceAge(age_estimate_years=float(body_years), bbox=(x, y, w, h)))

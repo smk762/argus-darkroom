@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tests"))  # the fakes the tests use
 
 import uvicorn  # noqa: E402
+from argus_cortex.fs import safe_join  # noqa: E402
 from fake_comfyui import IMAGE_HEADER, FakeComfyUI, event  # noqa: E402
 from fakes import FakeNudeNet, FakeOllama, FakeSingGuard, policy_of, safe_answer, unsafe_answer  # noqa: E402
 from PIL import Image, ImageDraw  # noqa: E402
@@ -190,8 +191,9 @@ def main() -> None:
         ("loras", "demo-style.safetensors"),
         ("loras", "demo-detail.safetensors"),
     ]:
-        (models / kind / name).parent.mkdir(parents=True, exist_ok=True)
-        (models / kind / name).write_bytes(name.encode())  # stand-ins: only their hashes are used
+        dest = safe_join(models / kind, name)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(name.encode())  # stand-ins: only their hashes are used
 
     demo = Demo(args.latency, args.step_delay)
     with (

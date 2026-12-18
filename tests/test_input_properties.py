@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import string
+import time
 from unittest import mock
 
 import pytest
@@ -321,6 +322,28 @@ def test_a_deadline_already_passed_reads_nothing(body: bytes, sizes: list[int], 
     with mock.patch.object(httpread, "time", Clock()), pytest.raises(TimeoutError):
         read_capped(reader, limit, deadline=ago)
     assert reader.calls == 0
+
+
+def test_a_stalled_read_cannot_outrun_the_deadline() -> None:
+    """A read1 that blocks is cut off by the time still left, not after it returns."""
+
+    class Stall:
+        def __init__(self) -> None:
+            self.limit: float | None = None
+
+        def settimeout(self, seconds: float) -> None:
+            self.limit = seconds
+
+        def read1(self, n: int = -1) -> bytes:
+            if self.limit is None or self.limit > 0.2:
+                time.sleep(0.5)
+                return b"x"
+            raise TimeoutError("socket")
+
+    started = time.monotonic()
+    with pytest.raises(TimeoutError, match="deadline"):
+        read_capped(Stall(), 100, started + 0.05)
+    assert time.monotonic() - started < 0.3
 
 
 # ── record ids ──────────────────────────────────────────────────────────────

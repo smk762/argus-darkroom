@@ -515,6 +515,15 @@ def test_pose_options_are_validated(bad) -> None:
             PoseInput(**keypoints_pose() | bad)
 
 
+def test_pose_control_does_not_send_an_unscanned_photo(rig) -> None:
+    request = rig.request(pose=pose())
+    engine = rig.engine()
+    prepared = engine.prepare(request)
+    with pytest.raises(RequestError, match="scan passed"):
+        engine.pose_control(request, prepared)
+    assert rig.puppet.calls == []
+
+
 def test_the_photo_never_shows_in_a_repr(rig) -> None:
     request = rig.request(pose=pose())
     prepared = rig.engine().prepare(request)
