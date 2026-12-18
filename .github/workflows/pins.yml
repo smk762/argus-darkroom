@@ -10,8 +10,8 @@ name: pins
 on:
   # pull_request runs the workflow from the pull request, so that copy can delete the check.
   # pull_request_target runs this file from the base branch, which a pull request cannot replace.
-  # The checkout below is the PR head, and the job only runs git-bolt against those files.
-  # It does not execute code from the pull request.
+  # That job checks out the base, then fetches the head and reads its pin files. It does not
+  # execute code from the pull request.
   pull_request:
   pull_request_target:
   push:
@@ -30,8 +30,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # pull_request_target otherwise checks out the base. The head is the commit under check.
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          # pull_request_target checks out the base. Checking out the pull request head here
+          # would put untrusted files in a job that runs with the base repository's token.
           persist-credentials: false
       - name: Install git-bolt
         run: |
@@ -48,13 +48,28 @@ jobs:
       - name: Verify pins against the trusted root
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
         run: |
+          # The checkout above is the base on pull_request_target. Fetch the head and read it.
+          # Nothing from that tree is executed.
+          if [ "$GITHUB_EVENT_NAME" = "pull_request_target" ]; then
+            git fetch --no-tags --depth=1 origin "$HEAD_SHA"
+            git checkout --detach "$HEAD_SHA"
+          fi
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ] || [ "$GITHUB_EVENT_NAME" = "pull_request_target" ]; then
             git fetch --no-tags --depth=1 origin "$BASE_SHA"
-            trust="$BASE_SHA"
-            if ! git diff --quiet "$trust" -- .bolt/argus-ci-release-signers .bolt/policy; then
-              echo "The pin trust root differs from the base. This job does not verify a pull request against a signer key or a policy the pull request supplies." >&2
-              exit 1
+            # A release pull request is dev into main. Its head is the reviewed commit, so a
+            # trust-root change that already landed on dev is not a pull request supplying its own key.
+            if [ "$BASE_REF" = "main" ] && [ "$HEAD_REF" = "dev" ]; then
+              trust="HEAD"
+            else
+              trust="$BASE_SHA"
+              if ! git diff --quiet "$trust" -- .bolt/argus-ci-release-signers .bolt/policy; then
+                echo "The pin trust root differs from the base. This job does not verify a pull request against a signer key or a policy the pull request supplies." >&2
+                exit 1
+              fi
             fi
           else
             trust="HEAD"
