@@ -99,12 +99,39 @@ def test_http_estimator_keeps_every_person_box_and_its_face() -> None:
     ]
 
 
+def test_a_person_with_an_estimate_that_cannot_be_placed_is_unavailable() -> None:
+    # The face is an adult. Dropping the body would lose its own minor estimate.
+    person = {"age_estimate_years": 12, "bbox": [0, 0, 10, 20], "face_index": 5}
+    with (
+        FakeFaces(
+            faces=[{"age_estimate_years": 40.0, "bbox": [1, 2, 3, 4]}],
+            people=[person],
+            people_check="ok",
+        ) as fake,
+        pytest.raises(AgeUnavailable, match="could not place"),
+    ):
+        HttpAgeEstimator(fake.url).read(b"x")
+
+
+def test_a_person_with_no_estimate_and_no_face_is_unavailable() -> None:
+    # An index that points at no face, with no estimate either, is an unread person. Dropping it would
+    # let the frame pass as if that person were not there.
+    person = {"age_estimate_years": None, "bbox": [0, 0, 10, 20], "face_index": 5}
+    with (
+        FakeFaces(
+            faces=[{"age_estimate_years": 40.0, "bbox": [1, 2, 3, 4]}],
+            people=[person],
+            people_check="ok",
+        ) as fake,
+        pytest.raises(AgeUnavailable, match="could not place"),
+    ):
+        HttpAgeEstimator(fake.url).read(b"x")
+
+
 @pytest.mark.parametrize(
     "person",
     [
         {"age_estimate_years": None, "bbox": [0, 0, 10], "face_index": 0},
-        {"age_estimate_years": None, "bbox": [0, 0, 10, 20], "face_index": 5},
-        {"age_estimate_years": None, "bbox": [0, 0, 10, 20], "face_index": True},
     ],
 )
 def test_http_estimator_drops_a_matched_person_it_cannot_place(person) -> None:
@@ -393,19 +420,56 @@ def test_http_estimator_reads_curators_token_from_the_suite_file(monkeypatch, tm
     suite = tmp_path / "suite.env"
     suite.write_text("ARGUS_CURATOR_API_TOKEN=from-the-suite-file\n")
     suite.chmod(0o600)
+    monkeypatch.delenv("ARGUS_CURATOR_API_TOKEN", raising=False)
     monkeypatch.setenv("ARGUS_ENV_FILE", str(suite))
     with FakeFaces() as fake:
         HttpAgeEstimator(fake.url).estimate(b"x")
     assert fake.authorizations == ["Bearer from-the-suite-file"]
 
 
-@pytest.mark.parametrize("status", [401, 503])
-def test_a_refused_age_check_names_curators_token(status: int) -> None:
-    with FakeFaces(status=status) as fake, pytest.raises(AgeUnavailable, match="ARGUS_CURATOR_API_TOKEN"):
+def test_a_401_names_curators_token() -> None:
+    with FakeFaces(status=401) as fake, pytest.raises(AgeUnavailable, match="ARGUS_CURATOR_API_TOKEN"):
         HttpAgeEstimator(fake.url).estimate(b"x")
 
 
-def test_another_error_does_not_mention_the_token() -> None:
-    with FakeFaces(status=500) as fake, pytest.raises(AgeUnavailable) as caught:
+def test_a_503_is_the_service_not_the_token() -> None:
+    with FakeFaces(status=503) as fake, pytest.raises(AgeUnavailable, match="HTTP 503") as raised:
         HttpAgeEstimator(fake.url).estimate(b"x")
-    assert "TOKEN" not in str(caught.value)
+    assert "ARGUS_CURATOR_API_TOKEN" not in str(raised.value)
+
+
+def test_a_missing_faces_module_is_unavailable(monkeypatch) -> None:
+    import builtins
+    import sys
+    import types
+
+    from argus_darkroom.age import CuratorAgeEstimator
+
+    models = types.ModuleType("argus_curator.models")
+    models.FaceConfig = object
+    models.ImageResult = object
+    monkeypatch.setitem(sys.modules, "argus_curator.models", models)
+    real_import = builtins.__import__
+
+    def hooked(name, *args, **kwargs):
+        if name == "argus_curator.faces":
+            raise ImportError("faces missing")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", hooked)
+    with pytest.raises(AgeUnavailable, match="argus-curator is not installed"):
+        CuratorAgeEstimator()
+
+
+def test_another_error_does_not_mention_the_token(monkeypatch) -> None:
+    token = "curator-token-sentinel-9f3a"
+    monkeypatch.setenv("ARGUS_CURATOR_API_TOKEN", token)
+    # The 500 body echoes the credential, which is what a leak into the exception would look like.
+    with (
+        FakeFaces(status=500, answer=f"boom {token} reflected".encode()) as fake,
+        pytest.raises(AgeUnavailable) as caught,
+    ):
+        HttpAgeEstimator(fake.url).estimate(b"x")
+    assert fake.authorizations == [f"Bearer {token}"]
+    assert token not in str(caught.value)
+    assert token not in repr(caught.value)

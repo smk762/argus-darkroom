@@ -485,6 +485,53 @@ def fake_detect_people(*people: tuple[float | None, int | None, str | None], che
     return detect
 
 
+def test_a_body_with_no_estimate_and_no_face_is_unavailable() -> None:
+    from types import SimpleNamespace
+
+    from argus_curator.models import FaceAttributes, FaceDetection
+
+    def detect(results, items, cfg, **kw):
+        results[0].people_check = "ok"
+        attrs = FaceAttributes(age_years=40.0, age_source="mivolo")
+        results[0].faces.append(FaceDetection(bbox=[1, 2, 30, 40], det_score=0.9, attributes=attrs))
+        results[0].people.append(
+            SimpleNamespace(bbox=(0, 0, 40, 80), face_index=5, age_years=None, age_source="mivolo")
+        )
+
+    with pytest.raises(AgeUnavailable, match="could not place"):
+        CuratorAgeEstimator(detect).read(b"x")
+
+
+def test_a_body_age_with_no_face_is_not_dropped() -> None:
+    from types import SimpleNamespace
+
+    from argus_curator.models import FaceAttributes, FaceDetection
+
+    def detect(results, items, cfg, **kw):
+        results[0].people_check = "ok"
+        attrs = FaceAttributes(age_years=40.0, age_source="mivolo")
+        results[0].faces.append(FaceDetection(bbox=[1, 2, 30, 40], det_score=0.9, attributes=attrs))
+        results[0].people.append(
+            SimpleNamespace(bbox=(0, 0, 40, 80), face_index=5, age_years=12.0, age_source="mivolo")
+        )
+
+    with pytest.raises(AgeUnavailable, match="could not place"):
+        CuratorAgeEstimator(detect).read(b"x")
+
+
+def test_a_non_numeric_body_age_is_unavailable_not_a_crash() -> None:
+    from types import SimpleNamespace
+
+    def detect(results, items, cfg, **kw):
+        results[0].people_check = "ok"
+        results[0].people.append(
+            SimpleNamespace(bbox=(0, 0, 40, 80), face_index=None, age_years="fifteen", age_source="mivolo")
+        )
+
+    with pytest.raises(AgeUnavailable, match="no age for a detected person"):
+        CuratorAgeEstimator(detect).read(b"x")
+
+
 def test_an_unmatched_person_with_an_estimate_counts_as_a_face() -> None:
     faces = CuratorAgeEstimator(fake_detect_people((15.0, None, "mivolo"))).estimate(b"x")
     assert [(f.age_estimate_years, f.bbox) for f in faces] == [(15.0, (0, 0, 40, 80))]

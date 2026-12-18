@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-18
+
+### Added
+
+- Property tests (#128, [Hypothesis](https://hypothesis.readthedocs.io/), a dev dependency): the outcome table against
+  a model of it for any policies, score, age record and minor rule; curator's age reply; the prompt, its frame and the
+  expansion; capped HTTP reads; record ids; and a state machine over the record store. CI runs a fixed set of examples,
+  a local run new ones, and `HYPOTHESIS_PROFILE=deep` a long hunt. Their rows are in `INVARIANTS.md`.
+
+### Fixed
+
+- **Outcome: a NudeNet score that is not a finite number is no score.** `decide` and `minor_exposed` now read NaN or
+  an infinity exactly like a missing score (`None`): under an SFW policy the image is omitted (`sfw-unchecked`), under
+  an NSFW policy it is blurred, and the minor-exposed rule does not fire on it (it rests on SingGuard, as with no
+  NudeNet answer). Before, NaN compared false against both the SFW floor and the blur threshold, so it was read as a
+  low score. argus-cortex's NudeNet client already drops such scores, so no run through it changes.
+- A LoRA trigger word made only of the separator (`,`) is no longer taken as present when the prompt is empty and an
+  earlier trigger word was added; the final prompt now carries every trigger word, and assembling it again changes
+  nothing.
+
+### Changed
+
+- Package metadata: PyPI keywords and Trove `Topic ::` classifiers, so PyPI lists the package under its subject. They reach PyPI with the next release.
+
 ## [0.4.0] - 2026-12-10
 
 **For operators.** Existing configuration keeps working: every variable darkroom read before still wins. What can
@@ -149,18 +173,16 @@ change on a host is listed under "Behaviour changes" below.
   argus-cortex#204, argus-iris#47). The URL alone selects argus-iris; the tenant and kind defaults come from
   `gpu-tenant.yaml`, which the image ships at `/app/gpu-tenant.yaml`, where cortex looks for it.
   `ARGUS_GPU_COORDINATOR`, `ARGUS_GPU_TENANT_MANIFEST` and `ARGUS_GPU_TENANT` are gone from `.env.example`, and the
-  last two from compose; `.env.example` leaves the URL empty, so a copy of it gates nothing. An explicit
-  `ARGUS_GPU_COORDINATOR` still wins: compose passes it through blank, so an `.env` copied from an older example
-  (`none` beside a placeholder broker URL) keeps running ungated.
+  last two from compose; `.env.example` leaves the URL empty, so a copy of it gates nothing. All three are still
+  read when set. An explicit `ARGUS_GPU_COORDINATOR` still wins: compose passes it through blank, so an `.env`
+  copied from an older example (`none` beside a placeholder broker URL) keeps running ungated. A leftover
+  `ARGUS_GPU_TENANT` or `ARGUS_GPU_TENANT_MANIFEST` is still read by cortex; darkroom no longer sets them because
+  the shipped `gpu-tenant.yaml` is the default.
 - **The server registers with iris at startup** (`argus_cortex.gpu.aregistered` in its lifespan), keeps it
   registered, and signs off at shutdown, so the broker knows darkroom's kinds before its first lease. It never holds
   up startup, and does nothing without a broker URL.
-- argus-cortex is pinned `>=0.15,<0.16`, and argus-curator, in the `age` and `dev` extras, `>=0.23,<0.24`: curator
-  0.22 caps cortex below 0.15, so this needs the curator release on cortex 0.15.
 - Record ids are checked by argus-cortex's `fs.safe_name` (ai-code-auditor#60), with darkroom's own pattern (32
-  lowercase hex characters) in place of its default, so the check is exactly as strict as before. argus-cortex is
-  pinned `>=0.14,<0.15`, and argus-curator, in the `age` and `dev` extras, `>=0.22,<0.23`, the curator
-  release on cortex 0.14.
+  lowercase hex characters) in place of its default, so the check is exactly as strict as before.
 
 ## [0.3.0] - 2026-11-19
 

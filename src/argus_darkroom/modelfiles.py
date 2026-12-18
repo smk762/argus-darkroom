@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
+from argus_cortex.fs import PathRefused, safe_join
+
 from argus_darkroom.hashing import sha256_cached
 from argus_darkroom.models import LoRARef, ModelRef
 from argus_darkroom.request import RequestError
@@ -37,9 +39,11 @@ class ModelLibrary:
 
         Raises :class:`RequestError` when it is not there, or tries to leave the folder.
         """
-        folder = self._dir(kind).resolve()
-        path = (folder / name).resolve()
-        if not name or folder not in path.parents or not path.is_file():
+        try:
+            path = safe_join(self._dir(kind), name, label=kind)
+        except PathRefused as exc:
+            raise RequestError(f"{kind} {name!r} was not found under the models root") from exc
+        if not path.is_file():
             raise RequestError(f"{kind} {name!r} was not found under the models root")
         return path
 

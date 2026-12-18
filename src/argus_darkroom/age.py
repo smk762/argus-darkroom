@@ -111,7 +111,8 @@ def remote_age_status(base_url: str) -> AgeStatus:
     return AgeStatus(False, "AGE_URL /health was not curator faces")
 
 
-# Curator answers 401 to a write without its token and 503 to one while it has none set; say which variable that is.
+# Curator answers 401 when the write has no token. 503 is the service (busy, detector down, no estimate);
+# pointing that at the token sends the operator to the wrong fix.
 _TOKEN_HINT = (
     " (curator's POST /faces needs ARGUS_CURATOR_API_TOKEN, sent only over https, to loopback, or to a host in"
     " ARGUS_PLAIN_HTTP_KEY_HOSTS)"
@@ -151,7 +152,13 @@ class HttpAgeEstimator:
                     detail = exc.read(800).decode("utf-8", errors="replace")[:200]
                 except (HTTPException, OSError, ValueError):
                     detail = ""
-            hint = _TOKEN_HINT if exc.code in (401, 503) else ""
+            hint = _TOKEN_HINT if exc.code == 401 else ""
+            # The body is the server's text. If it echoes the bearer token, that must not reach the message.
+            auth = req.get_header("Authorization") or ""
+            if auth.lower().startswith("bearer "):
+                secret = auth.split(" ", 1)[1].strip()
+                if secret:
+                    detail = detail.replace(secret, "[redacted]")
             raise AgeUnavailable(f"age check returned HTTP {exc.code}: {detail}{hint}") from exc
         except (urllib.error.URLError, HTTPException, OSError, TimeoutError, ValueError) as exc:
             # ValueError covers a body that is not JSON; HTTPException one that is cut short.
@@ -259,8 +266,16 @@ def _reading_from_payload(payload: object) -> AgeRecord:
             raise AgeUnavailable("age check returned a malformed person")
         if item.get("face_index") is not None:
             matched = _matched_person(item.get("bbox"), item.get("age_estimate_years"), item["face_index"], n_faces)
-            if matched is not None:
-                boxes.append(matched)
+            if matched is None:
+                # A bad box on a real face is dropped: the face still carries the age, and the overlap rule
+                # then treats that face as having no body. An index that points at no face drops the person
+                # entirely, estimate or not, so a faceless minor would be unread. That check is unavailable.
+                index = item["face_index"]
+                placed = isinstance(index, int) and not isinstance(index, bool) and 0 <= index < n_faces
+                if not placed:
+                    raise AgeUnavailable("age check returned a person it could not place")
+                continue
+            boxes.append(matched)
             continue
         person = _face_from_item(item, "person")
         faces.append(person)
@@ -277,10 +292,11 @@ class CuratorAgeEstimator:
     def __init__(self, detect_faces: Callable | None = None) -> None:
         try:
             from argus_curator.models import FaceConfig, ImageResult
+
+            if detect_faces is None:
+                from argus_curator.faces import detect_faces
         except ImportError as exc:  # pragma: no cover - needs the extra's absence
             raise AgeUnavailable("argus-curator is not installed (pip install argus-darkroom[age])") from exc
-        if detect_faces is None:
-            from argus_curator.faces import detect_faces
         self._detect = detect_faces
         self._config = FaceConfig(enabled=True, mivolo=True, mivolo_body=True)
         self._result = ImageResult
@@ -321,18 +337,27 @@ class CuratorAgeEstimator:
         for person in getattr(result, "people", None) or []:
             face_index = getattr(person, "face_index", None)
             if face_index is not None:
-                body_years = getattr(person, "age_years", None)
+                body_years = _years(getattr(person, "age_years", None))
                 if getattr(person, "age_source", None) not in (None, "mivolo"):
                     body_years = None
                 matched = _matched_person(person.bbox, body_years, face_index, n_faces)
-                if matched is not None:
-                    people.append(matched)
+                if matched is None:
+                    placed = (
+                        isinstance(face_index, int) and not isinstance(face_index, bool) and 0 <= face_index < n_faces
+                    )
+                    # Same rule as the HTTP path: a bad box on a real face is dropped, and an index that
+                    # points at no face is an unread person whether or not it carried an estimate.
+                    if not placed:
+                        raise AgeUnavailable("MiVOLO returned a person it could not place")
+                    continue
+                people.append(matched)
                 continue
-            body_years = getattr(person, "age_years", None)
+            body_years = _years(getattr(person, "age_years", None))
             if getattr(person, "age_source", None) not in (None, "mivolo"):
                 body_years = None
-            if body_years is None or not math.isfinite(body_years) or body_years < 0:
+            if body_years is None:
                 # As for a face: an unmatched person with no estimate could be a minor.
+                # A non-numeric age is no estimate either: math.isfinite on a string would raise instead.
                 raise AgeUnavailable("MiVOLO gave no age for a detected person")
             x, y, w, h = person.bbox
             faces.append(FaceAge(age_estimate_years=float(body_years), bbox=(x, y, w, h)))

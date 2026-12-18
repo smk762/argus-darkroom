@@ -1,0 +1,14 @@
+# git-bolt-policy-v2
+# argus-ci releases are verified through their signed tags; every other action through .bolt/pins.lock.
+# A Dependabot bump of a third-party action needs `git bolt lock` on its branch (argus-ci README "Versioning").
+unlisted = error
+signed-tag smk762/argus-ci tree
+pin actions/checkout tree
+pin actions/download-artifact tree
+pin actions/upload-artifact tree
+pin astral-sh/setup-uv tree
+pin docker/build-push-action tree
+pin docker/login-action tree
+pin docker/metadata-action tree
+pin docker/setup-buildx-action tree
+pin pypa/gh-action-pypi-publish tree
