@@ -171,9 +171,11 @@ change on a host is listed under "Behaviour changes" below.
   argus-cortex#204, argus-iris#47). The URL alone selects argus-iris; the tenant and kind defaults come from
   `gpu-tenant.yaml`, which the image ships at `/app/gpu-tenant.yaml`, where cortex looks for it.
   `ARGUS_GPU_COORDINATOR`, `ARGUS_GPU_TENANT_MANIFEST` and `ARGUS_GPU_TENANT` are gone from `.env.example`, and the
-  last two from compose; `.env.example` leaves the URL empty, so a copy of it gates nothing. An explicit
-  `ARGUS_GPU_COORDINATOR` still wins: compose passes it through blank, so an `.env` copied from an older example
-  (`none` beside a placeholder broker URL) keeps running ungated.
+  last two from compose; `.env.example` leaves the URL empty, so a copy of it gates nothing. All three are still
+  read when set. An explicit `ARGUS_GPU_COORDINATOR` still wins: compose passes it through blank, so an `.env`
+  copied from an older example (`none` beside a placeholder broker URL) keeps running ungated. A leftover
+  `ARGUS_GPU_TENANT` or `ARGUS_GPU_TENANT_MANIFEST` is still read by cortex; darkroom no longer sets them because
+  the shipped `gpu-tenant.yaml` is the default.
 - **The server registers with iris at startup** (`argus_cortex.gpu.aregistered` in its lifespan), keeps it
   registered, and signs off at shutdown, so the broker knows darkroom's kinds before its first lease. It never holds
   up startup, and does nothing without a broker URL.

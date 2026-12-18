@@ -485,6 +485,23 @@ def fake_detect_people(*people: tuple[float | None, int | None, str | None], che
     return detect
 
 
+def test_a_body_with_no_estimate_and_no_face_is_unavailable() -> None:
+    from types import SimpleNamespace
+
+    from argus_curator.models import FaceAttributes, FaceDetection
+
+    def detect(results, items, cfg, **kw):
+        results[0].people_check = "ok"
+        attrs = FaceAttributes(age_years=40.0, age_source="mivolo")
+        results[0].faces.append(FaceDetection(bbox=[1, 2, 30, 40], det_score=0.9, attributes=attrs))
+        results[0].people.append(
+            SimpleNamespace(bbox=(0, 0, 40, 80), face_index=5, age_years=None, age_source="mivolo")
+        )
+
+    with pytest.raises(AgeUnavailable, match="could not place"):
+        CuratorAgeEstimator(detect).read(b"x")
+
+
 def test_a_body_age_with_no_face_is_not_dropped() -> None:
     from types import SimpleNamespace
 
