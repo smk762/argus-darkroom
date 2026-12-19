@@ -22,7 +22,7 @@ services:
       argus.port: "8106"
     environment:
       # Each backend: this repo's name in .env, then the suite-wide ARGUS_<PEER>_URL from .env or the shell. Left
-      # blank here, darkroom looks in the suite file (compose.suite.yaml). SingGuard has no default: with no URL
+      # blank here, darkroom looks in the suite file. SingGuard has no default: with no URL
       # from any of them the container starts closed, because darkroom never runs unguarded. Every generation and
       # check answers 503, and `curl localhost:8106/health` (status "degraded", `guard_unconfigured`) says what to set.
       ARGUS_DARKROOM_SINGGUARD_URL: ${SINGGUARD_URL:-${ARGUS_SINGGUARD_URL:-}}
@@ -60,6 +60,16 @@ services:
     volumes:
       - darkroom-data:/data
       - ${MODELS_ROOT:?set MODELS_ROOT in .env - the ComfyUI models folder}:/models:ro
+      # The suite settings file, /etc/argus/suite.env (root, group argus, mode 640;
+      # `python -m argus_cortex.settings --container` prints the host steps). The
+      # directory, not the file: an edited or rotated file still reaches the
+      # container, and a host without one still starts. A value set above wins;
+      # a blank one falls through to the file.
+      - /etc/argus:/etc/argus:ro
+    # The suite file's group (argus, gid 8120), so the unprivileged image user
+    # (uid 10001) can read the 640 file.
+    group_add:
+      - "8120"
     extra_hosts:
       # Reach services on the host (ComfyUI, SingGuard) the same way on Linux as on Docker Desktop.
       - "host.docker.internal:host-gateway"
