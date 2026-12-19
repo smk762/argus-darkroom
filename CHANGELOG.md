@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Python 3.11 is dropped (#133): 3.12 is the minimum, CI and the release install check run 3.12 and 3.13, and the
+  image builds on `python:3.13-slim`.
+
 ## [0.5.0] - 2026-12-18
 
 ### Added
