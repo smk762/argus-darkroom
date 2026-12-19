@@ -280,11 +280,11 @@ Each name is read from the environment, then from the suite file: `~/.config/arg
   `NUDENET_URL` now reaches NudeNet (SFW generation becomes available, gated on it), and with `ARGUS_OLLAMA_URL`
   and `OLLAMA_MODEL`, `expand` becomes available.
 
-Under Compose, `.env` may use either name, and [`compose.suite.yaml`](compose.suite.yaml) mounts the suite file
-read-only (`COMPOSE_FILE=compose.yaml:compose.suite.yaml` in `.env`). It is a separate file because a host without a
-suite file could not start with the mount in place. The image runs as its own unprivileged user, so the mounted file
-must be `root:argus` mode 640 (argus-cortex ADR-0011), and the override adds the container to gid 8120;
-`python -m argus_cortex.settings --container` prints the setup.
+Under Compose, `.env` may use either name, and `compose.yaml` mounts `/etc/argus` read-only with `group_add: ["8120"]`.
+The directory is mounted, not the file, so a rotated `suite.env` reaches a running container and a host without the
+directory still starts. The image runs as its own unprivileged user, so the file must be `root:argus` mode 640
+(argus-cortex ADR-0011); `python -m argus_cortex.settings --container` prints the setup.
+[`compose.suite.yaml`](compose.suite.yaml) is kept only so an old `COMPOSE_FILE` override still starts.
 
 The compose service carries the labels argus-iris's directory finds it by: `argus.peer: darkroom`,
 `argus.service: argus-darkroom`, `argus.health: /health`, `argus.port: "8106"`.

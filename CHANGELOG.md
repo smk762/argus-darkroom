@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Compose mounts the suite settings directory `/etc/argus` read-only and joins gid 8120, so the container reads
+  `/etc/argus/suite.env` (`root:argus`, mode 640). The old opt-in single-file mount is gone; `compose.suite.yaml`
+  remains only as a compatibility overlay (argus-darkroom#90, argus-cortex#209).
 - Python 3.11 is dropped (#133): 3.12 is the minimum, CI and the release install check run 3.12 and 3.13, and the
   image builds on `python:3.13-slim`.
 
