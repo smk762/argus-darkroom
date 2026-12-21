@@ -33,3 +33,9 @@ def test_compose_suite_overlay_repeats_only_the_mount() -> None:
     service = _service("compose.suite.yaml")
     assert service["volumes"] == ["/etc/argus:/etc/argus:ro"]
     assert "group_add" not in service
+
+
+def test_compose_does_not_inject_curator_token_in_environment() -> None:
+    service = _service("compose.yaml")
+    env = service.get("environment", {})
+    assert "ARGUS_CURATOR_API_TOKEN" not in env
