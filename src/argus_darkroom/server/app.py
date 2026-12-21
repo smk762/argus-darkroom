@@ -787,7 +787,9 @@ def create_app(engine: Engine | None = None, settings: Settings | None = None) -
                         elif valid_id(path.stem) and path.suffix in (".json", ".png"):
                             path.unlink(missing_ok=True)
                             removed["records" if path.suffix == ".json" else "images"] += 1
-                        elif path.name.endswith((".json.tmp", ".png.tmp")):
+                        elif path.name.endswith((".json.tmp", ".png.tmp")) or (
+                            path.suffix == ".tmp" and valid_id(path.name.partition(".")[0])
+                        ):
                             path.unlink(missing_ok=True)
                 return removed
 

@@ -28,7 +28,6 @@ from hypothesis import settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, rule, run_state_machine_as_test
 
-from argus_darkroom import store as store_module
 from argus_darkroom.models import Cell, DepthRecord, GenerationRecord, GuardRecord, ImageRecord, RequestRecord
 from argus_darkroom.store import DEPTH_SUFFIX, RecordStore
 
@@ -229,7 +228,7 @@ class _failing_rename:
 
     def __init__(self, suffix: str) -> None:
         self.suffix = suffix
-        self.patch = mock.patch.object(store_module.os, "replace", self._replace)
+        self.patch = mock.patch.object(os, "replace", self._replace)
         self.real = os.replace
 
     def _replace(self, src, dst, **kw) -> None:
