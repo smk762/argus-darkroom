@@ -241,7 +241,7 @@ by every Argus service on the host (see [Shared settings](#shared-settings-the-s
 | `DEVMODE` | off | Adds `POST /purge` and `POST /purge/{id}`. |
 | `READ_ONLY` | off | Answers 403 to every write from every origin: `POST /preflight`, `POST /generate/stream`, `DELETE /record/{id}` and both purges. Records and images stay readable. |
 
-`ALLOW_NSFW`, `DEVMODE` and `READ_ONLY` accept `1`/`true`/`yes`/`on`. A mistyped value is warned about, not silently ignored.
+`ALLOW_NSFW`, `DEVMODE` and `READ_ONLY` accept `1`/`true`/`yes`/`on`. A mistyped value is a configuration error that stops the start, never read as off.
 
 ### Shared settings (the suite file)
 
