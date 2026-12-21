@@ -13,11 +13,14 @@
   "compose-loopback",
   "cortex-copy",
   "cortex-fs-copy",
+  "cortex-private-import",
+  "cortex-util-copy",
   "data-path-join",
   "dockerfile-user-copy",
   "entrypoints-on-top",
   "handler-scans-all",
   "handrolled-health",
+  "inter-path-join",
   "missing-timeout",
   "model-call-bypass",
   "peer-url-fallback",
@@ -27,7 +30,9 @@
   "service-peer-label",
   "sibling-checkout-read",
   "silent-except",
+  "subprocess-timeout",
   "token-compare",
+  "unbounded-read",
   "urllib-scheme-allowlist"
  ],
  "entries": [
@@ -41,6 +46,18 @@
    "rule": "agent-instruction-owners",
    "path": "AGENTS.md",
    "text": "<!-- ai-audit:agent-packs:start -->",
+   "count": 1
+  },
+  {
+   "rule": "cortex-util-copy",
+   "path": "src/argus_darkroom/store.py",
+   "text": "def _fsync_dir(directory: Path) -> None:",
+   "count": 1
+  },
+  {
+   "rule": "cortex-util-copy",
+   "path": "src/argus_darkroom/store.py",
+   "text": "def _write_atomic(path: Path, data: bytes) -> str:",
    "count": 1
   },
   {

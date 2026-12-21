@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Compose mounts the suite settings directory `/etc/argus` read-only and joins gid 8120, so the container reads
   `/etc/argus/suite.env` (`root:argus`, mode 640). The old opt-in single-file mount is gone; `compose.suite.yaml`
   remains only as a compatibility overlay (argus-darkroom#90, argus-cortex#209).
+- Requires argus-cortex 0.23 (`>=0.23.0,<0.24`; was 0.20) and, for the `age` extra, argus-curator 0.28 (was 0.26). A
+  set but unrecognised `ALLOW_NSFW`, `DEVMODE` or `READ_ONLY` (`=enabled`) is now a configuration error that stops
+  the start, naming the variable, where it used to warn and read as off. Model-file and depth-map hashes use
+  `argus_cortex.hashing` in place of local copies. CI calls argus-ci v1.4.0; its new rules' existing hits are in
+  `.suite-rules-baseline.json`.
 - Python 3.11 is dropped (#133): 3.12 is the minimum, CI and the release install check run 3.12 and 3.13, and the
   image builds on `python:3.13-slim`.
 

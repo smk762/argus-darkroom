@@ -18,10 +18,10 @@ from __future__ import annotations
 
 import base64
 import copy
-import hashlib
 import io
 from dataclasses import dataclass
 
+from argus_cortex.hashing import sha256_hex
 from PIL import Image
 
 from argus_darkroom.images import UnreadableImage
@@ -59,7 +59,7 @@ class DepthMap:
 
     @property
     def sha256(self) -> str:
-        return hashlib.sha256(self.png).hexdigest()
+        return sha256_hex(self.png)
 
 
 def to_depth_png(data: bytes, width: int, height: int) -> DepthMap:

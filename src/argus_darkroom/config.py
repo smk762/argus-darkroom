@@ -141,7 +141,7 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> Settings:
-        """Read ``os.environ``. Flags go through cortex's ``env_flag``, which warns about a mistyped value.
+        """Read ``os.environ``. Flags go through cortex's ``env_flag``: a mistyped value is a :class:`ConfigError`.
 
         Peer URLs go through ``argus_cortex.peers``: darkroom's variable, then ``ARGUS_<PEER>_URL``. A blank one
         falls through, ``off`` stops the lookup (the peer is not configured), and a malformed one is a
@@ -172,7 +172,14 @@ class Settings:
                 raise ConfigError(str(exc)) from None  # names the variable only: a URL can carry a credential
             return (found.url, found.source.endswith(":" + own)) if found else ("", False)
 
-        allow_nsfw = env_flag(PREFIX + "ALLOW_NSFW")
+        def flag(name: str) -> bool:
+            """cortex's ``env_flag``: a set but unrecognised value stops the start-up rather than reading as off."""
+            try:
+                return env_flag(PREFIX + name)
+            except ValueError as exc:
+                raise ConfigError(str(exc)) from None
+
+        allow_nsfw = flag("ALLOW_NSFW")
         defaults = cls.__dataclass_fields__
         # No default: `off` and "nothing set" both leave it empty. A malformed one is not configured either, and is
         # never read as a URL.
@@ -187,8 +194,8 @@ class Settings:
         policy = get("POLICY") or ("adult-granular" if allow_nsfw else "default")
         thinking = get("THINKING") or defaults["thinking"].default
         output_root = Path(get("OUTPUT_ROOT") or "darkroom-output")
-        devmode = env_flag(PREFIX + "DEVMODE")
-        read_only = env_flag(PREFIX + "READ_ONLY")
+        devmode = flag("DEVMODE")
+        read_only = flag("READ_ONLY")
         cors_origins = tuple(o.strip() for o in get("CORS_ORIGINS").split(",") if o.strip()) or LOCAL_ORIGINS
         comfyui_url, _ = peer("comfyui", "COMFYUI_URL", defaults["comfyui_url"].default)
         if not comfyui_url:

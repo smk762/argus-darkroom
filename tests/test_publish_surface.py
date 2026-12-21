@@ -42,7 +42,7 @@ def test_the_demo_writes_model_standins_with_safe_join() -> None:
 
 def test_branch_rules_are_checked_in_ci() -> None:
     text = (ROOT / ".github/workflows/branch-rules.yml").read_text()
-    assert "smk762/argus-ci/.github/workflows/branch-rules.yml@7e75c0a334a5f1d3daafe35771ddaf3b6887d960" in text
+    assert "smk762/argus-ci/.github/workflows/branch-rules.yml@02cc7ae59c58c1136a4e460f4baca9957fd49ff2" in text
     assert "pull_request:" in text
     assert "branches: [dev, main]" in text
 
