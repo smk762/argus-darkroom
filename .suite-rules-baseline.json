@@ -49,18 +49,6 @@
    "count": 1
   },
   {
-   "rule": "cortex-util-copy",
-   "path": "src/argus_darkroom/store.py",
-   "text": "def _fsync_dir(directory: Path) -> None:",
-   "count": 1
-  },
-  {
-   "rule": "cortex-util-copy",
-   "path": "src/argus_darkroom/store.py",
-   "text": "def _write_atomic(path: Path, data: bytes) -> str:",
-   "count": 1
-  },
-  {
    "rule": "entrypoints-on-top",
    "path": "src/argus_darkroom/cli.py",
    "text": "\"\"\"The ``argus-darkroom`` command line: ``generate``, ``preflight``, ``serve`` and ``schema``.",

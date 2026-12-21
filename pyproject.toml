@@ -93,3 +93,8 @@ extend-exclude = ["src/argus_darkroom/_version.py"]
 select = ["E", "F", "W", "I", "UP", "B", "SIM"]
 ignore = ["E501", "B008"]
 
+[tool.uv]
+# insightface (from argus-curator[faces]) declares opencv-python (GUI), while
+# argus-curator[faces] also depends on opencv-python-headless; both provide `cv2`.
+exclude-dependencies = ["opencv-python"]
+

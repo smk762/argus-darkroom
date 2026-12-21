@@ -825,6 +825,16 @@ def test_purging_one_record_removes_what_a_crash_left(rig) -> None:
     assert not tmp.exists()
 
 
+def test_purge_removes_cortex_atomic_tmp_leftovers(rig) -> None:
+    c = client(rig, devmode=True)
+    record = generate(c)
+    store = c.app.state.engine.store
+    tmp = store.root / f"{record['id']}.deadbeef.tmp"
+    tmp.write_text("{}", encoding="utf-8")
+    assert c.post("/purge", json={"confirm": "purge"}).status_code == 200
+    assert not tmp.exists()
+
+
 def test_a_failed_image_removal_keeps_the_record_that_finds_it(rig, monkeypatch) -> None:
     c = client(rig, devmode=True)
     record = generate(c)

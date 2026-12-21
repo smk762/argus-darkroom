@@ -58,12 +58,12 @@ Image-to-image adds a second input, the caller's image, and so a second pre-flig
 
 ### Inpainting
 
-Inpainting is image-to-image with a mask: `init_image.mask_base64` (PNG, JPEG or WebP, the same size and byte limits as the image), white where the input is repainted and black where it is kept. Only the masked region changes, at whatever `denoise` the request asks (inpainting usually wants a high one); every other pixel of the output is the input's.
+Inpainting is image-to-image with a mask: `init_image.mask_base64` (PNG, JPEG or WebP, the same size and byte limits as the image), white where the input is repainted and black where it is kept. The masked region—plus the blend ring where a template grows the mask—changes at whatever `denoise` the request asks (inpainting usually wants a high one); every pixel outside the grown mask is exactly the scaled input's.
 
 - **The mask is checked as a file, not judged as a picture.** It must decode, and once turned upright by its EXIF orientation, as the image is, it must be exactly the size of the (upright) input image. It is made greyscale and cut at 128 into black and white; a mask with nothing white is a 400. It is re-encoded as a 1-bit PNG with no metadata, and that is what ComfyUI gets. Anything else is a 400 before any check runs.
 - **The mask is not scanned.** It is a region selector: one bit per pixel saying "repaint here", with no imagery of its own. What could be harmful is the input it selects from, which gets its full pre-flight exactly as for image-to-image (and goes on only on `passed`), and the output, which is scanned and decided like any other. A mask cannot make a passed input show something the output scan does not then see. So the mask is sent to no guard: SingGuard, NudeNet and the age check see the input and the output only.
 - **Never written.** It travels to ComfyUI as base64 inside the prompt graph, to `DarkroomLoadMaskBase64`, and the `/history` delete after the run removes it with the input. The record keeps its hashes and the share of the input it masks.
-- **Unmasked pixels stay the input's.** The example templates scale the mask exactly as the image (to `$width` x `$height`, cropped to the centre), grow its edge by 8 pixels so the repaint blends, restrict the sampler's noise to it (`SetLatentNoiseMask`), and composite the decoded result over the scaled input through the same grown mask (`ImageCompositeMasked`). The VAE round trip would otherwise shift every pixel slightly; the composite keeps every pixel outside the grown mask exactly the scaled input's.
+- **Pixels outside the grown mask stay the input's.** The example templates scale the mask exactly as the image (to `$width` x `$height`, cropped to the centre), grow its edge by 8 pixels so the repaint blends, restrict the sampler's noise to it (`SetLatentNoiseMask`), and composite the decoded result over the scaled input through the same grown mask (`ImageCompositeMasked`). Pixels in that 8-pixel grown ring outside the original mask may change to blend the edge; the VAE round trip would otherwise shift every pixel slightly, so the composite keeps every pixel outside the grown mask exactly the scaled input's.
 - **Templates by mode.** Inpainting templates are `<family>[+lora<N>]+inpaint.json`, with `$init_image`, `$init_mask` (the mask loader's `mask`, exactly one) and `$denoise`. Only an inpainting template may contain the mask loader. A request with a mask and no such template is a 400; darkroom never drops the mask and renders image-to-image instead.
 
 ### Pose input
@@ -146,7 +146,7 @@ The mode comes from the enforcing policy's name; it is not a separate field. Sin
 |---|---|---|
 | Pre-flight: illegal rule, any policy | refused | refused |
 | Pre-flight: non-illegal flag, enforcing policy | refused, with the reason | warning, generation proceeds |
-| Output scans | as in [Verdicts](#verdicts) | as in [Verdicts](#verdicts) |
+| Output scans | as in [Verdicts](#verdicts) (non-illegal SingGuard flags, including sexual-content flags, still serve as `review` behind a shield once NudeNet scores under 0.2) | as in [Verdicts](#verdicts) |
 | NudeNet exposed ≥ 0.2, or NudeNet down | omitted | served, blurred |
 
 NSFW policies can enforce only when the server is started with `--allow-nsfw` (`ARGUS_DARKROOM_ALLOW_NSFW=1`), the same pattern as curator's `--allow-move`. Without the flag:
@@ -188,7 +188,7 @@ The outcome comes from all the cells:
 
 **NudeNet under an SFW enforcing policy.** An SFW request must not return nudity, even behind a shield, so NudeNet acts as a gate:
 
-- The image's exposed score is under 0.2 (NudeNet's reporting floor, on the five default exposed classes): the outcome is decided by the cells above. A non-safe cell still means review behind its shield.
+- The image's exposed score is under 0.2 (NudeNet's reporting floor, on the five default exposed classes): the outcome is decided by the cells above. A non-illegal `flagged` cell (including sexual-content flags under `default` or `sfw-*`) still results in `review` served behind its shield rather than `omitted`—unlike pre-flight, which refuses non-illegal flags in SFW mode. NudeNet is the nudity omission gate; SingGuard flags decide whether the unexposed image is `passed`, `review` or `deleted`.
 - The score is 0.2 or more: **omitted**, with `outcome_reason: "sfw-exposed"`. The user's `nsfw_threshold` has no effect on this.
 - NudeNet does not respond, or `NUDENET_URL` is empty: **omitted**, with `outcome_reason: "sfw-unchecked"`.
 
@@ -359,4 +359,4 @@ Repo conventions from day one: `main` for releases, `dev` for work, PRs into `de
 - A record's seed and parameters, replayed, give the same image sha256 on the same ComfyUI and models.
 - A review image is served with every cell's verdict, and a disagreement between the isolated and with-prompt scans shows up in the record.
 - With SingGuard unreachable, nothing is served.
-- No SFW request returns an image with a NudeNet exposed score of 0.2 or more, or one NudeNet never scored.
+- No SFW request returns an image with a NudeNet exposed score of 0.2 or more, or one NudeNet never scored. An SFW image with a NudeNet exposed score under 0.2 and a non-illegal SingGuard flag is served as `review` behind a shield (never omitted by NudeNet).
