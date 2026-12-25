@@ -1,4 +1,6 @@
-"""Server and engine configuration from ``ARGUS_DARKROOM_*`` environment variables.
+"""Server and engine configuration from the ``ARGUS_DARKROOM_*`` variables declared in :mod:`argus_darkroom.declared`.
+
+Each is read from the environment, then the suite file.
 
 The URL of another service (SingGuard, NudeNet, ComfyUI, Ollama, curator, puppet) is found with ``argus_cortex.peers``:
 darkroom's own variable first, then the suite-wide ``ARGUS_<PEER>_URL``, each from the environment and then the suite
@@ -12,18 +14,18 @@ would need the guard (``server.app.unguarded_app``).
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 from pathlib import Path
 
 from argus_cortex.moderation import THINKING_MODES
 from argus_cortex.moderation import policies as policy_table
-from argus_cortex.peers import PeerRefused, resolve_peer
+from argus_cortex.peers import PeerRefused, peer_env, resolve_peer
 from argus_cortex.server import env_flag
+from argus_cortex.settings import Setting
 
+from argus_darkroom import declared
 from argus_darkroom.models import MinorExposedRule
 
-PREFIX = "ARGUS_DARKROOM_"
 # Safelight's origins, published (3000) and `make dev` (3097): read from them by default, and the only ones trusted to
 # write unless others are named.
 LOCAL_ORIGINS = tuple(f"http://{host}:{port}" for port in (3000, 3097) for host in ("localhost", "127.0.0.1"))
@@ -38,10 +40,10 @@ class ConfigError(ValueError):
 
 
 # Where the SingGuard URL may come from, by name. Messages carry these and never a value: a URL can hold a credential.
-GUARD_VARIABLES = (PREFIX + "SINGGUARD_URL", "ARGUS_SINGGUARD_URL")
+GUARD_VARIABLES = (declared.SINGGUARD_URL.name, peer_env("singguard"))
 GUARD_HINT = (
-    f"Set {GUARD_VARIABLES[0]} (SINGGUARD_URL in compose's .env) or the suite-wide {GUARD_VARIABLES[1]}, in the "
-    "environment or the suite file, and restart: darkroom never runs unguarded"
+    f"Set {GUARD_VARIABLES[0]} or the suite-wide {GUARD_VARIABLES[1]}, in the environment (compose's .env) or the "
+    "suite file, and restart: darkroom never runs unguarded"
 )
 
 
@@ -52,16 +54,18 @@ class GuardNotConfigured(ConfigError):
 def _validate(minor_exposed: str, thinking: str, policy: str, allow_nsfw: bool) -> None:
     if minor_exposed not in MINOR_EXPOSED_RULES:
         raise ConfigError(
-            f"{PREFIX}MINOR_EXPOSED is {minor_exposed!r}: it must be one of {', '.join(MINOR_EXPOSED_RULES)}"
+            f"{declared.MINOR_EXPOSED.name} is {minor_exposed!r}: it must be one of {', '.join(MINOR_EXPOSED_RULES)}"
         )
     if thinking not in THINKING_MODES:
-        raise ConfigError(f"{PREFIX}THINKING must be one of {', '.join(THINKING_MODES)}")
+        raise ConfigError(f"{declared.THINKING.name} must be one of {', '.join(THINKING_MODES)}")
     try:
         policy_table.policy_text(policy)
     except ValueError as exc:
         raise ConfigError(str(exc)) from exc
     if policy_table.mode(policy) == "nsfw" and not allow_nsfw:
-        raise ConfigError(f"{PREFIX}POLICY {policy!r} is NSFW: start with {PREFIX}ALLOW_NSFW=1 to enforce it")
+        raise ConfigError(
+            f"{declared.POLICY.name} {policy!r} is NSFW: start with {declared.ALLOW_NSFW.name}=1 to enforce it"
+        )
 
 
 @dataclass(frozen=True)
@@ -122,7 +126,7 @@ class Settings:
 
     def __post_init__(self) -> None:
         if not self.singguard_url.strip():
-            raise GuardNotConfigured(f"{PREFIX}SINGGUARD_URL is empty: darkroom never runs unguarded")
+            raise GuardNotConfigured(f"{declared.SINGGUARD_URL.name} is empty: darkroom never runs unguarded")
         _validate(self.minor_exposed, self.thinking, self.policy, self.allow_nsfw)
 
     @property
@@ -141,7 +145,7 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> Settings:
-        """Read ``os.environ``. Flags go through cortex's ``env_flag``: a mistyped value is a :class:`ConfigError`.
+        """Read the declared settings. Flags go through cortex's ``env_flag``: a mistyped value is a :class:`ConfigError`.
 
         Peer URLs go through ``argus_cortex.peers``: darkroom's variable, then ``ARGUS_<PEER>_URL``. A blank one
         falls through, ``off`` stops the lookup (the peer is not configured), and a malformed one is a
@@ -159,50 +163,50 @@ class Settings:
         :class:`Unguarded`, so the server can stay up and say why it refuses. Every other configuration error still
         raises."""
 
-        def get(name: str) -> str:
-            """The value, or "" when unset or blank (``VAR=${VAR:-}`` in compose): a blank never beats a default."""
-            return os.environ.get(PREFIX + name, "").strip()
+        def get(setting: Setting) -> str:
+            """The value, else its default, else "". Blank (``VAR=${VAR:-}`` in compose) is unset."""
+            return setting.get() or ""
 
-        def peer(name: str, var: str, default: str | None = None) -> tuple[str, bool]:
+        def peer(name: str, setting: Setting) -> tuple[str, bool]:
             """The peer's URL ("" when not configured), and whether darkroom's own variable named it."""
-            own = PREFIX + var
+            own = setting.name
             try:
-                found = resolve_peer(name, own, default=default)
+                found = resolve_peer(name, own, default=setting.default)
             except PeerRefused as exc:
                 raise ConfigError(str(exc)) from None  # names the variable only: a URL can carry a credential
             return (found.url, found.source.endswith(":" + own)) if found else ("", False)
 
-        def flag(name: str) -> bool:
+        def flag(setting: Setting) -> bool:
             """cortex's ``env_flag``: a set but unrecognised value stops the start-up rather than reading as off."""
             try:
-                return env_flag(PREFIX + name)
+                return env_flag(setting)
             except ValueError as exc:
                 raise ConfigError(str(exc)) from None
 
-        allow_nsfw = flag("ALLOW_NSFW")
-        defaults = cls.__dataclass_fields__
+        allow_nsfw = flag(declared.ALLOW_NSFW)
         # No default: `off` and "nothing set" both leave it empty. A malformed one is not configured either, and is
         # never read as a URL.
         unguarded = ""
         try:
-            singguard_url, _ = peer("singguard", "SINGGUARD_URL")
+            singguard_url, _ = peer("singguard", declared.SINGGUARD_URL)
         except ConfigError as exc:
             singguard_url, unguarded = "", str(exc)
         if not singguard_url and not unguarded:
             unguarded = "no URL is set, or it is off"
-        minor_exposed = get("MINOR_EXPOSED") or defaults["minor_exposed"].default
-        policy = get("POLICY") or ("adult-granular" if allow_nsfw else "default")
-        thinking = get("THINKING") or defaults["thinking"].default
-        output_root = Path(get("OUTPUT_ROOT") or "darkroom-output")
-        devmode = flag("DEVMODE")
-        read_only = flag("READ_ONLY")
-        cors_origins = tuple(o.strip() for o in get("CORS_ORIGINS").split(",") if o.strip()) or LOCAL_ORIGINS
-        comfyui_url, _ = peer("comfyui", "COMFYUI_URL", defaults["comfyui_url"].default)
+        minor_exposed = get(declared.MINOR_EXPOSED)
+        policy = get(declared.POLICY) or ("adult-granular" if allow_nsfw else "default")
+        thinking = get(declared.THINKING)
+        output_root = Path(get(declared.OUTPUT_ROOT))
+        devmode = flag(declared.DEVMODE)
+        read_only = flag(declared.READ_ONLY)
+        cors_origins = tuple(o.strip() for o in get(declared.CORS_ORIGINS).split(",") if o.strip()) or LOCAL_ORIGINS
+        comfyui_url, _ = peer("comfyui", declared.COMFYUI_URL)
         if not comfyui_url:
-            raise ConfigError(f"{PREFIX}COMFYUI_URL is off: darkroom renders through ComfyUI")
-        nudenet_url, ollama_url = peer("nudenet", "NUDENET_URL")[0], peer("ollama", "OLLAMA_URL")[0]
-        curator_url, own_age_url = peer("curator", "AGE_URL")
-        puppet_url = peer("puppet", "PUPPET_URL")[0]
+            raise ConfigError(f"{declared.COMFYUI_URL.name} is off: darkroom renders through ComfyUI")
+        nudenet_url = peer("nudenet", declared.NUDENET_URL)[0]
+        ollama_url = peer("ollama", declared.OLLAMA_URL)[0]
+        curator_url, own_age_url = peer("curator", declared.AGE_URL)
+        puppet_url = peer("puppet", declared.PUPPET_URL)[0]
         if unguarded:
             # The rest was read so that a second mistake is reported now, not after the first is fixed. None of the
             # backend URLs is kept.
@@ -222,19 +226,19 @@ class Settings:
             singguard_url=singguard_url,
             comfyui_url=comfyui_url,
             ollama_url=ollama_url,
-            ollama_model=get("OLLAMA_MODEL"),
+            ollama_model=get(declared.OLLAMA_MODEL),
             nudenet_url=nudenet_url,
             age_url=curator_url if own_age_url else "",
             age_fallback_url="" if own_age_url else curator_url,
             puppet_url=puppet_url,
-            pose_controlnet=get("POSE_CONTROLNET"),
+            pose_controlnet=get(declared.POSE_CONTROLNET),
             minor_exposed=minor_exposed,
             policy=policy,
             thinking=thinking,
             output_root=output_root,
-            models_root=Path(p) if (p := get("MODELS_ROOT")) else None,
-            default_checkpoint=get("DEFAULT_CHECKPOINT") or defaults["default_checkpoint"].default,
-            workflow=Path(p) if (p := get("WORKFLOW")) else None,
+            models_root=Path(p) if (p := get(declared.MODELS_ROOT)) else None,
+            default_checkpoint=get(declared.DEFAULT_CHECKPOINT),
+            workflow=Path(p) if (p := get(declared.WORKFLOW)) else None,
             allow_nsfw=allow_nsfw,
             devmode=devmode,
             read_only=read_only,

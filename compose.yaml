@@ -1,6 +1,6 @@
 # Darkroom and its demo UI. ComfyUI, Ollama, SingGuard and NudeNet run elsewhere and are reached by URL (see .env.example).
 #
-#   cp .env.example .env   # then edit
+#   cp .env.example .env   # then uncomment and set MODELS_ROOT and ARGUS_DARKROOM_SINGGUARD_URL at least
 #   docker compose up --build
 #
 # Both ports are published on 127.0.0.1 only. The bind is written here, not taken from an
@@ -21,30 +21,34 @@ services:
       argus.health: /health
       argus.port: "8106"
     environment:
+      # Every ARGUS_DARKROOM_<NAME> falls back to <NAME>, the name .env used before it was generated from the declared
+      # settings: an existing .env keeps working (argus-cortex ADR-0010).
       # Each backend: this repo's name in .env, then the suite-wide ARGUS_<PEER>_URL from .env or the shell. Left
       # blank here, darkroom looks in the suite file. SingGuard has no default: with no URL
       # from any of them the container starts closed, because darkroom never runs unguarded. Every generation and
       # check answers 503, and `curl localhost:8106/health` (status "degraded", `guard_unconfigured`) says what to set.
-      ARGUS_DARKROOM_SINGGUARD_URL: ${SINGGUARD_URL:-${ARGUS_SINGGUARD_URL:-}}
-      ARGUS_DARKROOM_COMFYUI_URL: ${COMFYUI_URL:-${ARGUS_COMFYUI_URL:-http://host.docker.internal:8188}}
-      ARGUS_DARKROOM_NUDENET_URL: ${NUDENET_URL:-${ARGUS_NUDENET_URL:-}}
+      ARGUS_DARKROOM_SINGGUARD_URL: ${ARGUS_DARKROOM_SINGGUARD_URL:-${SINGGUARD_URL:-${ARGUS_SINGGUARD_URL:-}}}
+      ARGUS_DARKROOM_COMFYUI_URL: ${ARGUS_DARKROOM_COMFYUI_URL:-${COMFYUI_URL:-${ARGUS_COMFYUI_URL:-http://host.docker.internal:8188}}}
+      ARGUS_DARKROOM_NUDENET_URL: ${ARGUS_DARKROOM_NUDENET_URL:-${NUDENET_URL:-${ARGUS_NUDENET_URL:-}}}
       # No suite-wide name here: ARGUS_CURATOR_URL is read from the suite file only, and only as a fallback.
-      ARGUS_DARKROOM_AGE_URL: ${AGE_URL:-}
+      ARGUS_DARKROOM_AGE_URL: ${ARGUS_DARKROOM_AGE_URL:-${AGE_URL:-}}
       # Curator's service token (ARGUS_CURATOR_API_TOKEN) is read from the mounted suite file (/etc/argus/suite.env)
       # rather than passed here, so it does not appear in `docker inspect` output. Never sent over plain http to a host
       # not in ARGUS_PLAIN_HTTP_KEY_HOSTS.
       ARGUS_PLAIN_HTTP_KEY_HOSTS: ${ARGUS_PLAIN_HTTP_KEY_HOSTS:-}
-      ARGUS_DARKROOM_MINOR_EXPOSED: ${MINOR_EXPOSED:-frame}
-      ARGUS_DARKROOM_OLLAMA_URL: ${OLLAMA_URL:-${ARGUS_OLLAMA_URL:-}}
-      ARGUS_DARKROOM_OLLAMA_MODEL: ${OLLAMA_MODEL:-}
-      ARGUS_DARKROOM_PUPPET_URL: ${PUPPET_URL:-${ARGUS_PUPPET_URL:-}}
-      ARGUS_DARKROOM_POSE_CONTROLNET: ${POSE_CONTROLNET:-}
-      ARGUS_DARKROOM_THINKING: ${THINKING:-cascade}
-      ARGUS_DARKROOM_DEFAULT_CHECKPOINT: ${DEFAULT_CHECKPOINT:-sdxl}
-      ARGUS_DARKROOM_ALLOW_NSFW: ${ALLOW_NSFW:-0}
-      ARGUS_DARKROOM_DEVMODE: ${DEVMODE:-0}
-      ARGUS_DARKROOM_READ_ONLY: ${READ_ONLY:-0}
-      ARGUS_DARKROOM_CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      ARGUS_DARKROOM_MINOR_EXPOSED: ${ARGUS_DARKROOM_MINOR_EXPOSED:-${MINOR_EXPOSED:-frame}}
+      ARGUS_DARKROOM_OLLAMA_URL: ${ARGUS_DARKROOM_OLLAMA_URL:-${OLLAMA_URL:-${ARGUS_OLLAMA_URL:-}}}
+      ARGUS_DARKROOM_OLLAMA_MODEL: ${ARGUS_DARKROOM_OLLAMA_MODEL:-${OLLAMA_MODEL:-}}
+      ARGUS_DARKROOM_PUPPET_URL: ${ARGUS_DARKROOM_PUPPET_URL:-${PUPPET_URL:-${ARGUS_PUPPET_URL:-}}}
+      ARGUS_DARKROOM_POSE_CONTROLNET: ${ARGUS_DARKROOM_POSE_CONTROLNET:-${POSE_CONTROLNET:-}}
+      # Blank is darkroom's own default: default, or adult-granular with ALLOW_NSFW.
+      ARGUS_DARKROOM_POLICY: ${ARGUS_DARKROOM_POLICY:-}
+      ARGUS_DARKROOM_THINKING: ${ARGUS_DARKROOM_THINKING:-${THINKING:-cascade}}
+      ARGUS_DARKROOM_DEFAULT_CHECKPOINT: ${ARGUS_DARKROOM_DEFAULT_CHECKPOINT:-${DEFAULT_CHECKPOINT:-sdxl}}
+      ARGUS_DARKROOM_ALLOW_NSFW: ${ARGUS_DARKROOM_ALLOW_NSFW:-${ALLOW_NSFW:-0}}
+      ARGUS_DARKROOM_DEVMODE: ${ARGUS_DARKROOM_DEVMODE:-${DEVMODE:-0}}
+      ARGUS_DARKROOM_READ_ONLY: ${ARGUS_DARKROOM_READ_ONLY:-${READ_ONLY:-0}}
+      ARGUS_DARKROOM_CORS_ORIGINS: ${ARGUS_DARKROOM_CORS_ORIGINS:-${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}}
       # GPU leases. Unset is no gating. With a broker URL, darkroom registers /app/gpu-tenant.yaml with argus-iris at
       # startup, and iris queues each render and expansion and may name the node to send it to; the fallback is used
       # while iris is down. In this container `lease` orders darkroom's own runs only: no lock directory is shared

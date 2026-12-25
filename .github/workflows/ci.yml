@@ -35,6 +35,8 @@ jobs:
           enable-cache: true
       - run: uv venv && uv pip install -e ".[cli]"
       - run: uv run --no-sync argus-darkroom schema --check
+      # .env.example is generated from the declared settings (argus-cortex ADR-0010).
+      - run: uv run --no-sync python -m argus_cortex.settings --env-example argus_darkroom.declared:SETTINGS --check
 
   # uv.lock pins every dependency. Nothing installs from it (the image and CI take the pyproject ranges), so this is
   # what keeps it true: a dependency change in pyproject.toml must come with `uv lock`.
