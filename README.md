@@ -75,7 +75,7 @@ You need the services darkroom reaches by URL:
 ### Compose
 
 ```bash
-cp .env.example .env     # set SINGGUARD_URL and MODELS_ROOT at least
+cp .env.example .env     # uncomment and set MODELS_ROOT and ARGUS_DARKROOM_SINGGUARD_URL at least
 docker compose up --build
 ```
 
@@ -84,8 +84,11 @@ This runs darkroom (`:8106`) and safelight (`:3000`), both published on `127.0.0
 `SAFELIGHT_CONTEXT` (default `../argus-safelight`); its darkroom URL is baked in at build time from
 `DARKROOM_PUBLIC_URL`. Records and images live in the `darkroom-data` volume. `MODELS_ROOT` is mounted read-only.
 
-`DEVMODE=1` in `.env` becomes `ARGUS_DARKROOM_DEVMODE=1`. It adds `POST /purge` (and safelight's purge button), which
-deletes every record and image. Leave it off anywhere you care about the output.
+Every line of `.env.example` is a comment, so a fresh copy sets nothing: ComfyUI defaults to port 8188 on the host, and
+the other backends stay off until their URL is set. An `.env` written for 0.5.0 or earlier keeps working: compose falls
+back from `ARGUS_DARKROOM_<NAME>` to the short `<NAME>` it used then (`SINGGUARD_URL`, `READ_ONLY`, ...).
+
+`ARGUS_DARKROOM_DEVMODE=1` adds `POST /purge` (and safelight's purge button), which deletes every record and image. Leave it off anywhere you care about the output.
 
 ### Without Docker
 
@@ -217,7 +220,9 @@ conditions on, and `n` above 2 sends `-n`. A request may ask for 1 to 12.
 
 ## Configuration
 
-All settings are `ARGUS_DARKROOM_*` environment variables. The six backend URLs also have a suite-wide name, shared
+All settings are `ARGUS_DARKROOM_*` variables, read from the environment, then the suite file. They are declared in
+[`declared.py`](src/argus_darkroom/declared.py), and [`.env.example`](.env.example) is generated from it. The names below
+leave the prefix out. The six backend URLs also have a suite-wide name, shared
 by every Argus service on the host (see [Shared settings](#shared-settings-the-suite-file)).
 
 | Variable | Default | |
@@ -259,7 +264,7 @@ Each backend URL is found with argus-cortex's `peers`: darkroom's own variable f
 `ARGUS_CURATOR_API_TOKEN` (argus-cortex ADR-0012, through `peers.peer_auth_headers`). With curator's token set, a
 post without it is refused (401) and that image's age check is skipped (logged as `age.failed`, naming the variable).
 The token is never sent over plain `http://` to a host that is neither loopback nor in `ARGUS_PLAIN_HTTP_KEY_HOSTS`
-(comma separated `host` or `host:port`): list `host.docker.internal` for compose's default `AGE_URL`, or use https.
+(comma separated `host` or `host:port`): list `host.docker.internal` for a curator on the compose host, or use https.
 The same rule holds back `ARGUS_GPU_BROKER_TOKEN` from a broker reached by IP over plain http.
 
 Each name is read from the environment, then from the suite file: `~/.config/argus/suite.env` (mode 600;
@@ -280,7 +285,8 @@ Each name is read from the environment, then from the suite file: `~/.config/arg
   `NUDENET_URL` now reaches NudeNet (SFW generation becomes available, gated on it), and with `ARGUS_OLLAMA_URL`
   and `OLLAMA_MODEL`, `expand` becomes available.
 
-Under Compose, `.env` may use either name, and `compose.yaml` mounts `/etc/argus` read-only with `group_add: ["8120"]`.
+Under Compose, `.env` may use either name (`ARGUS_CURATOR_URL` is read from the suite file only), and `compose.yaml`
+mounts `/etc/argus` read-only with `group_add: ["8120"]`.
 The directory is mounted, not the file, so a rotated `suite.env` reaches a running container and a host without the
 directory still starts. The image runs as its own unprivileged user, so the file must be `root:argus` mode 640
 (argus-cortex ADR-0011); `python -m argus_cortex.settings --container` prints the setup.
@@ -401,9 +407,9 @@ or the age check, and logs one error naming the variables to set (never a value)
 - `GET /records`, `GET /record/{id}`, `GET /image/{id}`, `GET /depth/{id}`, `GET /archive` and `DELETE /record/{id}`
   work: they read, or remove, only what was judged and released while a guard was configured.
 
-Set `SINGGUARD_URL` (compose's `.env`), `ARGUS_DARKROOM_SINGGUARD_URL` or the suite-wide `ARGUS_SINGGUARD_URL`, and
-restart. A SingGuard that is configured but does not answer is a different state: the server is guarded, and every
-check that fails refuses or deletes.
+Set `ARGUS_DARKROOM_SINGGUARD_URL` or the suite-wide `ARGUS_SINGGUARD_URL` (in compose's `.env`, the environment or the
+suite file), and restart. A SingGuard that is configured but does not answer is a different state: the server is guarded,
+and every check that fails refuses or deletes.
 
 ### Depth maps
 

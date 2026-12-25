@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Every variable darkroom reads is declared in `argus_darkroom.declared`, and `.env.example` is generated from it
+  (argus-cortex ADR-0010, argus-cortex#409); CI fails when the two differ. The server's variables keep their
+  `ARGUS_DARKROOM_*` names. In compose's `.env` those names now work too and win over the short ones (`SINGGUARD_URL`,
+  `NUDENET_URL`, `READ_ONLY`, ...), which are still read, so an existing `.env` needs no change. `ARGUS_DARKROOM_*`
+  variables exported in the shell that runs `docker compose` now reach the container as well.
+- `.env.example` is all comments: a copy sets nothing until a line is uncommented. It used to set `SINGGUARD_URL` and
+  `AGE_URL` to ports on the host, so a new setup must set `ARGUS_DARKROOM_SINGGUARD_URL` or it starts closed.
+- Every `ARGUS_DARKROOM_*` setting can be set in the suite file, where only the backend URLs and the three flags could
+  be. The environment still wins, and a value that is refused there is refused in the file.
+- Compose passes `ARGUS_DARKROOM_POLICY` to the container.
 - CI calls argus-ci v1.5.0 and runs the tests in four processes (`test-workers: 4`), so a PR waits less for them.
 - Compose mounts the suite settings directory `/etc/argus` read-only and joins gid 8120, so the container reads
   `/etc/argus/suite.env` (`root:argus`, mode 640). The old opt-in single-file mount is gone; `compose.suite.yaml`
