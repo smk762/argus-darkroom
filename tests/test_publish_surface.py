@@ -60,14 +60,11 @@ def test_the_pin_check_does_not_trust_the_commit_it_checks() -> None:
     diff_line = next(line for line in text.splitlines() if "git diff --quiet" in line)
     assert "argus-ci-release-signers" in diff_line and ".bolt/policy" in diff_line
     assert "pins.lock" not in diff_line
-    # The check that runs on a pull request is the base branch's workflow, not the PR's copy.
-    # pull_request_target checks out the base. The head is fetched afterwards and only read.
-    assert "pull_request_target:" in text
-    assert "ref: ${{ github.event.pull_request.head.sha" not in text
-    assert 'git checkout --detach "$HEAD_SHA"' in text
-    assert (
-        text.count('[ "$GITHUB_EVENT_NAME" = "pull_request" ] || [ "$GITHUB_EVENT_NAME" = "pull_request_target" ]') == 2
-    )
+    # GitHub blocks pull_request_target on public repositories by default, so a job on it never starts.
+    triggers = yaml.safe_load(text)[True]  # YAML 1.1 reads a bare `on` key as True
+    assert set(triggers) == {"pull_request", "push"}
+    assert triggers["push"]["branches"] == ["dev", "main"]
+    assert text.count('[ "$GITHUB_EVENT_NAME" = "pull_request" ]') == 2
     # A release is this repository's dev into main. Refusing it because main's trust root
     # is older blocks the release. A fork branch named dev is not that release.
     assert "github.event.pull_request.head.repo.full_name" in text
