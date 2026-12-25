@@ -8,12 +8,10 @@ name: pins
 # its branch. Exit 2 means a SHA we already locked now has different contents: stop and investigate.
 
 on:
-  # pull_request runs the workflow from the pull request, so that copy can delete the check.
-  # pull_request_target runs this file from the base branch, which a pull request cannot replace.
-  # That job checks out the base, then fetches the head and reads its pin files. It does not
-  # execute code from the pull request.
+  # pull_request runs the pull request's own copy of this file, and push runs the merged one, so neither catches a
+  # pull request that weakens or deletes the check. Read any change to this file before merging it.
+  # Not pull_request_target: GitHub blocks it on public repositories by default, so it never started here.
   pull_request:
-  pull_request_target:
   push:
     branches: [dev, main]
 
@@ -30,8 +28,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # pull_request_target checks out the base. Checking out the pull request head here
-          # would put untrusted files in a job that runs with the base repository's token.
           persist-credentials: false
       - name: Install git-bolt
         run: |
@@ -48,18 +44,11 @@ jobs:
       - name: Verify pins against the trusted root
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_REF: ${{ github.base_ref }}
           HEAD_REF: ${{ github.head_ref }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
-          # The checkout above is the base on pull_request_target. Fetch the head and read it.
-          # Nothing from that tree is executed.
-          if [ "$GITHUB_EVENT_NAME" = "pull_request_target" ]; then
-            git fetch --no-tags --depth=1 origin "$HEAD_SHA"
-            git checkout --detach "$HEAD_SHA"
-          fi
-          if [ "$GITHUB_EVENT_NAME" = "pull_request" ] || [ "$GITHUB_EVENT_NAME" = "pull_request_target" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
             git fetch --no-tags --depth=1 origin "$BASE_SHA"
             # A release pull request is this repository's dev into main. github.head_ref is
             # only the branch name, so a fork branch named dev must not take this path.
@@ -79,7 +68,7 @@ jobs:
           fi
           git show "$trust:.bolt/argus-ci-release-signers" > "$RUNNER_TEMP/argus-ci-release-signers"
           git config --global gpg.ssh.allowedSignersFile "$RUNNER_TEMP/argus-ci-release-signers"
-          if [ "$GITHUB_EVENT_NAME" = "pull_request" ] || [ "$GITHUB_EVENT_NAME" = "pull_request_target" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
             git show "$trust:.bolt/policy" > .bolt/policy
           fi
           git bolt verify pins
