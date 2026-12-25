@@ -75,7 +75,7 @@ You need the services darkroom reaches by URL:
 ### Compose
 
 ```bash
-cp .env.example .env     # uncomment and set MODELS_ROOT and ARGUS_DARKROOM_SINGGUARD_URL at least
+cp .env.example .env     # uncomment and set MODELS_ROOT, ARGUS_DARKROOM_SINGGUARD_URL and ARGUS_DARKROOM_AGE_URL
 docker compose up --build
 ```
 
@@ -85,8 +85,11 @@ This runs darkroom (`:8106`) and safelight (`:3000`), both published on `127.0.0
 `DARKROOM_PUBLIC_URL`. Records and images live in the `darkroom-data` volume. `MODELS_ROOT` is mounted read-only.
 
 Every line of `.env.example` is a comment, so a fresh copy sets nothing: ComfyUI defaults to port 8188 on the host, and
-the other backends stay off until their URL is set. An `.env` written for 0.5.0 or earlier keeps working: compose falls
-back from `ARGUS_DARKROOM_<NAME>` to the short `<NAME>` it used then (`SINGGUARD_URL`, `READ_ONLY`, ...).
+the other backends stay off until their URL is set. **Without `ARGUS_DARKROOM_AGE_URL` or the suite-wide
+`ARGUS_CURATOR_URL`, the image runs no age check**, and nothing refuses to start: set it unless you mean to go without.
+
+An `.env` written for 0.5.0 or earlier keeps working: compose falls back from
+`ARGUS_DARKROOM_<NAME>` to the short `<NAME>` it used then (`SINGGUARD_URL`, `READ_ONLY`, ...).
 
 `ARGUS_DARKROOM_DEVMODE=1` adds `POST /purge` (and safelight's purge button), which deletes every record and image. Leave it off anywhere you care about the output.
 
