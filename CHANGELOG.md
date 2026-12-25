@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- CI calls argus-ci v1.5.0 and runs the tests in four processes (`test-workers: 4`), so a PR waits less for them.
 - Compose mounts the suite settings directory `/etc/argus` read-only and joins gid 8120, so the container reads
   `/etc/argus/suite.env` (`root:argus`, mode 640). The old opt-in single-file mount is gone; `compose.suite.yaml`
   remains only as a compatibility overlay (argus-darkroom#90, argus-cortex#209).
