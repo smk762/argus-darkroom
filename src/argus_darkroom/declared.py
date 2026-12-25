@@ -54,8 +54,8 @@ COMPOSE_PUBLIC_URL = Setting(
 )
 COMPOSE_SAFELIGHT_CONTEXT = Setting(
     "SAFELIGHT_CONTEXT",
-    "Safelight's repo, as a build context, until it publishes an image.",
-    default="../argus-safelight",
+    "Safelight's repo, as a build context, until it publishes an image. Unset: the argus-safelight checkout beside\n"
+    "this one.",
     section=_COMPOSE,
 )
 
