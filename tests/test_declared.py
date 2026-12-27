@@ -121,6 +121,15 @@ def test_compose_env_file_value_cannot_be_overridden_by_a_shell_export() -> None
         assert actual == dotenv_value
 
 
+def test_compose_does_not_interpolate_declared_darkroom_settings() -> None:
+    """Shell exports must not override declared values loaded from the explicit .env file."""
+    service = yaml.safe_load((ROOT / "compose.yaml").read_text())["services"]["darkroom"]
+    explicit = service.get("environment", {})
+    assert service["env_file"] == [".env"]
+    # Any declared name in the interpolation block would take precedence over env_file.
+    assert not (set(OWN_NAMES) & set(explicit))
+
+
 @pytest.mark.parametrize("name", sorted(set(OWN_NAMES) - SET_BY_THE_IMAGE - {OWN + "POLICY"}))
 def test_compose_reads_the_declared_name_then_the_name_env_used_before(name) -> None:
     service = yaml.safe_load((ROOT / "compose.yaml").read_text())["services"]["darkroom"]
