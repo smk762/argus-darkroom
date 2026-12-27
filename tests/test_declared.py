@@ -106,12 +106,10 @@ def test_compose_env_file_value_cannot_be_overridden_by_a_shell_export() -> None
     shell happens to export the same ARGUS_DARKROOM_* name.
     """
     service = yaml.safe_load((ROOT / "compose.yaml").read_text())["services"]["darkroom"]
-    dotenv = {
-        OWN + "SINGGUARD_URL": "http://from-dotenv:9150",
-        OWN + "ALLOW_NSFW": "0",
-        OWN + "POLICY": "adult-granular",
-    }
-    shell = {name: "from-shell" for name in dotenv}
+    # Exercise every ARGUS_DARKROOM_* setting rather than only one URL and two policy
+    # settings: the old interpolation block had to be removed as a whole.
+    dotenv = {name: f"from-dotenv-{name}" for name in OWN_NAMES}
+    shell = {name: f"from-shell-{name}" for name in dotenv}
     explicit = service.get("environment", {})
     assert service["env_file"] == [".env"]
     for name, dotenv_value in dotenv.items():
@@ -119,6 +117,7 @@ def test_compose_env_file_value_cannot_be_overridden_by_a_shell_export() -> None
         # shell, while env_file supplies the value only when compose has no explicit entry.
         actual = _expand(str(explicit[name]), shell) if name in explicit else dotenv_value
         assert actual == dotenv_value
+        assert actual != shell[name]
 
 
 def test_compose_does_not_interpolate_declared_darkroom_settings() -> None:
