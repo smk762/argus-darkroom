@@ -99,6 +99,28 @@ def test_compose_passes_every_declared_setting_the_process_reads() -> None:
     assert unpassed == SET_BY_THE_IMAGE | SUITE_FILE_ONLY | suite_urls | set(OWN_NAMES) | {s.name for s in compose_only}
 
 
+def test_compose_env_file_value_cannot_be_overridden_by_a_shell_export() -> None:
+    """Compose gives an explicit ``environment`` entry precedence over ``env_file``.
+
+    Keep a real .env value authoritative for the security settings even when a developer's
+    shell happens to export the same ARGUS_DARKROOM_* name.
+    """
+    service = yaml.safe_load((ROOT / "compose.yaml").read_text())["services"]["darkroom"]
+    dotenv = {
+        OWN + "SINGGUARD_URL": "http://from-dotenv:9150",
+        OWN + "ALLOW_NSFW": "0",
+        OWN + "POLICY": "adult-granular",
+    }
+    shell = {name: "from-shell" for name in dotenv}
+    explicit = service.get("environment", {})
+    assert service["env_file"] == [".env"]
+    for name, dotenv_value in dotenv.items():
+        # This is the precedence rule relevant to the regression: interpolation uses the
+        # shell, while env_file supplies the value only when compose has no explicit entry.
+        actual = _expand(str(explicit[name]), shell) if name in explicit else dotenv_value
+        assert actual == dotenv_value
+
+
 @pytest.mark.parametrize("name", sorted(set(OWN_NAMES) - SET_BY_THE_IMAGE - {OWN + "POLICY"}))
 def test_compose_reads_the_declared_name_then_the_name_env_used_before(name) -> None:
     service = yaml.safe_load((ROOT / "compose.yaml").read_text())["services"]["darkroom"]
