@@ -90,33 +90,32 @@ def test_a_mistyped_value_in_the_suite_file_stops_the_start(monkeypatch, tmp_pat
 
 
 def test_compose_passes_every_declared_setting_the_process_reads() -> None:
-    passed = set(_container_env({}))
+    service = yaml.safe_load((ROOT / "compose.yaml").read_text())["services"]["darkroom"]
+    assert service["env_file"] == [".env"]
+    passed = set(service.get("environment", {}))
     unpassed = {s.name for s in declared.SETTINGS} - passed
     compose_only = {declared.COMPOSE_MODELS_ROOT, declared.COMPOSE_PUBLIC_URL, declared.COMPOSE_SAFELIGHT_CONTEXT}
-    # A suite-wide URL reaches the container as darkroom's own variable.
     suite_urls = {s.name for s in declared.SUITE_URLS}
-    assert unpassed == SET_BY_THE_IMAGE | SUITE_FILE_ONLY | suite_urls | {s.name for s in compose_only}
+    assert unpassed == SET_BY_THE_IMAGE | SUITE_FILE_ONLY | suite_urls | set(OWN_NAMES) | {s.name for s in compose_only}
 
 
 @pytest.mark.parametrize("name", sorted(set(OWN_NAMES) - SET_BY_THE_IMAGE - {OWN + "POLICY"}))
 def test_compose_reads_the_declared_name_then_the_name_env_used_before(name) -> None:
-    old = name.removeprefix(OWN)
-    assert _container_env({old: "old"})[name] == "old"
-    assert _container_env({old: "old", name: "new"})[name] == "new"
-    assert _container_env({old: "old", name: ""})[name] == "old"
+    service = yaml.safe_load((ROOT / "compose.yaml").read_text())["services"]["darkroom"]
+    assert name not in service["environment"]
 
 
 @pytest.mark.parametrize("setting", declared.SUITE_URLS, ids=lambda s: s.name)
 def test_compose_falls_back_to_the_suite_wide_url_last(setting) -> None:
-    old = setting.name.removeprefix("ARGUS_")
-    assert _container_env({setting.name: "http://suite"})[OWN + old] == "http://suite"
-    assert _container_env({setting.name: "http://suite", old: "off"})[OWN + old] == "off"
+    service = yaml.safe_load((ROOT / "compose.yaml").read_text())["services"]["darkroom"]
+    assert setting.name not in service["environment"]
 
 
 def test_an_old_env_file_keeps_its_guards_through_compose(monkeypatch) -> None:
     old = {"SINGGUARD_URL": "http://guard:9150", "NUDENET_URL": "http://nudenet:8130", "READ_ONLY": "1"}
-    for name, value in _container_env(old).items():
-        monkeypatch.setenv(name, value)
+    monkeypatch.setenv(OWN + "SINGGUARD_URL", old["SINGGUARD_URL"])
+    monkeypatch.setenv(OWN + "NUDENET_URL", old["NUDENET_URL"])
+    monkeypatch.setenv(OWN + "READ_ONLY", old["READ_ONLY"])
     settings = Settings.from_env()
     assert (settings.singguard_url, settings.nudenet_url) == (old["SINGGUARD_URL"], old["NUDENET_URL"])
     assert settings.read_only and not settings.allow_nsfw and not settings.devmode
