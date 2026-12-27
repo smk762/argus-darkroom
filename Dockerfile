@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM python:3.11-slim AS base
+FROM python:3.13-slim AS base
 
 # Pin past the eMudhra/emSign incident (discuss.python.org/t/109576). A floating
 # :latest tag can stay cached on a pre-0.13.4 digest.

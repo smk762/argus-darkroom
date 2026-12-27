@@ -173,3 +173,13 @@ def test_a_record_id_stays_stricter_than_cortexs_default_safe_name() -> None:
         assert not valid_id(name)
     for name in ("", ".", "..", record_id + "\n"):
         assert not valid_id(name)
+
+
+def test_store_uses_cortex_write_atomic() -> None:
+    from argus_cortex.fs import write_atomic
+
+    from argus_darkroom import store as store_mod
+
+    assert not hasattr(store_mod, "_fsync_dir")
+    assert not hasattr(store_mod, "_write_atomic")
+    assert store_mod.write_atomic is write_atomic

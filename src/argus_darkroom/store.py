@@ -8,13 +8,12 @@ joined into a path as given, so a crafted id cannot leave the root.
 from __future__ import annotations
 
 import json
-import os
 import re
 import uuid
 from pathlib import Path
 from typing import Literal
 
-from argus_cortex.fs import PathRefused, safe_name
+from argus_cortex.fs import PathRefused, safe_name, write_atomic
 
 from argus_darkroom.models import GenerationRecord, Outcome
 
@@ -35,41 +34,6 @@ def valid_id(record_id: str) -> bool:
     except PathRefused:
         return False
     return True
-
-
-def _fsync_dir(directory: Path) -> None:
-    """Make a rename in *directory* durable. Best effort: not every platform can open a directory."""
-    try:
-        fd = os.open(directory, os.O_RDONLY)
-    except OSError:
-        return
-    try:
-        os.fsync(fd)
-    except OSError:
-        pass
-    finally:
-        os.close(fd)
-
-
-def _write_atomic(path: Path, data: bytes) -> str:
-    """Write *data* to *path* so a reader, or a crash, sees the old file or the whole new one, never part of one.
-
-    The temp file is this write's own (``<id>.<random>.<suffix>.tmp``, so concurrent writers to one path cannot share
-    it, and ``/purge`` and :meth:`RecordStore.delete` still find what a crash left). Its bytes reach the disk before
-    the rename, and the rename before this returns.
-    """
-    record_id, _, rest = path.name.partition(".")
-    tmp = path.with_name(f"{record_id}.{uuid.uuid4().hex}.{rest}.tmp")
-    try:
-        with tmp.open("xb") as handle:
-            handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp, path)
-        _fsync_dir(path.parent)
-    finally:
-        tmp.unlink(missing_ok=True)
-    return path.name
 
 
 class RecordStore:
@@ -95,7 +59,7 @@ class RecordStore:
     def save(self, record: GenerationRecord) -> Path:
         path = self.record_path(record.id)
         # Replace atomically so a reader never sees a half-written record.
-        _write_atomic(path, record.model_dump_json().encode("utf-8"))
+        write_atomic(path, record.model_dump_json().encode("utf-8"), tmp_prefix=f"{record.id}.")
         return path
 
     def write_image(self, record_id: str, data: bytes) -> str:
@@ -103,11 +67,11 @@ class RecordStore:
 
         Only the release step calls this, after the verdict. A deleted or omitted image never gets here.
         """
-        return _write_atomic(self.image_path(record_id), data)
+        return write_atomic(self.image_path(record_id), data, tmp_prefix=f"{record_id}.").name
 
     def write_depth(self, record_id: str, data: bytes) -> str:
         """Write a depth map of a stored image, atomically, and return its file name under the root."""
-        return _write_atomic(self.depth_path(record_id), data)
+        return write_atomic(self.depth_path(record_id), data, tmp_prefix=f"{record_id}.").name
 
     def remove_image(self, record_id: str) -> None:
         """Remove a stored image and the depth map derived from it (the depth map first: never one without its

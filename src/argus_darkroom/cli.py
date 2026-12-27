@@ -14,8 +14,8 @@ from pathlib import Path
 import typer
 from typer import Argument, Option
 
-from argus_darkroom import __version__, gpu
-from argus_darkroom.config import PREFIX, ConfigError, Settings
+from argus_darkroom import __version__, declared, gpu
+from argus_darkroom.config import ConfigError, Settings
 from argus_darkroom.request import MAX_CLIP_SKIP, GenerateRequest, LoRASpec, RequestError
 from argus_darkroom.workflow import WorkflowError
 
@@ -192,10 +192,12 @@ def generate(
 def serve(
     port: int = Option(8106, "--port", "-p", help="Port to listen on"),
     host: str = Option("127.0.0.1", "--host", help="Host to bind to (localhost by default: not for public hosting)"),
-    output_root: Path | None = Option(None, "--output-root", help=f"Where records and images go ({PREFIX}OUTPUT_ROOT)"),
-    allow_nsfw: bool = Option(False, "--allow-nsfw", help=f"Let an NSFW policy enforce ({PREFIX}ALLOW_NSFW=1)"),
+    output_root: Path | None = Option(
+        None, "--output-root", help=f"Where records and images go ({declared.OUTPUT_ROOT.name})"
+    ),
+    allow_nsfw: bool = Option(False, "--allow-nsfw", help=f"Let an NSFW policy enforce ({declared.ALLOW_NSFW.name}=1)"),
     cors_origin: list[str] = Option(
-        [], "--cors-origin", help=f"Origin allowed to read and write (or {PREFIX}CORS_ORIGINS)"
+        [], "--cors-origin", help=f"Origin allowed to read and write (or {declared.CORS_ORIGINS.name})"
     ),
 ) -> None:
     """Start the darkroom server. Without a SingGuard URL it starts closed: every generation and check is refused
@@ -209,11 +211,11 @@ def serve(
         raise typer.Exit(EXIT_USAGE) from exc
 
     if allow_nsfw:
-        os.environ[PREFIX + "ALLOW_NSFW"] = "1"
+        os.environ[declared.ALLOW_NSFW.name] = "1"
     if output_root is not None:
-        os.environ[PREFIX + "OUTPUT_ROOT"] = str(output_root)
+        os.environ[declared.OUTPUT_ROOT.name] = str(output_root)
     if cors_origin:
-        os.environ[PREFIX + "CORS_ORIGINS"] = ",".join(cors_origin)
+        os.environ[declared.CORS_ORIGINS.name] = ",".join(cors_origin)
     try:
         application = create_app()
     except (ConfigError, WorkflowError) as exc:

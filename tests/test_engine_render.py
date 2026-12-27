@@ -7,13 +7,13 @@ import json
 from pathlib import Path
 
 import pytest
+from argus_cortex.hashing import sha256_cached
 from fake_comfyui import FakeComfyUI, event
 
 from argus_darkroom.comfyui import ComfyUIClient, GenerationError
 from argus_darkroom.config import Settings
 from argus_darkroom.engine import Engine
 from argus_darkroom.guard import Guard
-from argus_darkroom.hashing import sha256_cached
 from argus_darkroom.models import SamplingParams
 from argus_darkroom.prompt import frame
 from argus_darkroom.request import GenerateRequest, RequestError

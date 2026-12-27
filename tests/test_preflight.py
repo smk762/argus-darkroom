@@ -221,12 +221,11 @@ def test_nsfw_policy_default_without_allow_nsfw_is_refused() -> None:
         Settings(singguard_url="http://guard:9150", policy="adult")
 
 
-def test_mistyped_flag_warns_and_is_off(monkeypatch, caplog) -> None:
+def test_mistyped_flag_is_a_config_error(monkeypatch) -> None:
     monkeypatch.setenv("ARGUS_DARKROOM_SINGGUARD_URL", "http://guard:9150")
     monkeypatch.setenv("ARGUS_DARKROOM_DEVMODE", "enabled")
-    with caplog.at_level("WARNING"):
-        assert Settings.from_env().devmode is False
-    assert "DEVMODE" in caplog.text
+    with pytest.raises(ConfigError, match="DEVMODE"):
+        Settings.from_env()
 
 
 # --- the record of a refusal ---------------------------------------------------------------------------

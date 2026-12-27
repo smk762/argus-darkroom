@@ -1,4 +1,5 @@
-"""The model-file hash cache: a hit only for the same bytes."""
+"""The model-file hash cache (argus-cortex's ``sha256_cached``, the pin a record carries): a hit only for the same
+bytes."""
 
 from __future__ import annotations
 
@@ -6,10 +7,8 @@ import os
 import time
 from pathlib import Path
 
-from argus_cortex.hashing import sha256_hex
-
-from argus_darkroom import hashing
-from argus_darkroom.hashing import sha256_cached
+from argus_cortex import hashing
+from argus_cortex.hashing import sha256_cached, sha256_hex
 
 
 def rewrite_keeping_mtime(path: Path, data: bytes) -> None:

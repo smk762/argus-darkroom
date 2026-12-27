@@ -149,7 +149,9 @@ class HttpAgeEstimator:
         except urllib.error.HTTPError as exc:
             with exc:
                 try:
-                    detail = exc.read(800).decode("utf-8", errors="replace")[:200]
+                    # Redact before the cut. Truncating first can leave a prefix of the token, and a
+                    # prefix is not equal to the secret, so replace would leave it in the message.
+                    detail = exc.read(800).decode("utf-8", errors="replace")
                 except (HTTPException, OSError, ValueError):
                     detail = ""
             hint = _TOKEN_HINT if exc.code == 401 else ""
@@ -159,6 +161,14 @@ class HttpAgeEstimator:
                 secret = auth.split(" ", 1)[1].strip()
                 if secret:
                     detail = detail.replace(secret, "[redacted]")
+                    # The read itself can stop inside the token. Drop a trailing prefix of the secret.
+                    # A prefix shorter than 8 is too easy to match by accident.
+                    floor = min(8, len(secret))
+                    for n in range(min(len(secret) - 1, len(detail)), floor - 1, -1):
+                        if n >= floor and detail.endswith(secret[:n]):
+                            detail = detail[:-n] + "[redacted]"
+                            break
+            detail = detail[:200]
             raise AgeUnavailable(f"age check returned HTTP {exc.code}: {detail}{hint}") from exc
         except (urllib.error.URLError, HTTPException, OSError, TimeoutError, ValueError) as exc:
             # ValueError covers a body that is not JSON; HTTPException one that is cut short.

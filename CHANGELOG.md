@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-27
+
+### Security
+
+- Compose no longer passes `ARGUS_CURATOR_API_TOKEN` to the container, where `docker inspect` showed it. **If you set it
+  in `.env`, move it to `/etc/argus/suite.env`** (`root:argus`, mode 640) before you upgrade: without it a curator that
+  needs a token refuses the request, and **the age check is skipped**.
+- An error reply from the age server that repeats the token is redacted before it is cut to length. The cut could
+  leave the start of the token in the message.
+
+### Changed
+
+- Records, images and depth maps are written with mode 600, readable by the server's user only (uid 10001 in the
+  image). A host user or another container that read them from the output directory now needs that uid, or root.
+- Every variable darkroom reads is declared in `argus_darkroom.declared`, and `.env.example` is generated from it
+  (argus-cortex ADR-0010, argus-cortex#409); CI fails when the two differ. The server's variables keep their
+  `ARGUS_DARKROOM_*` names. In compose's `.env` those names now work too and win over the short ones (`SINGGUARD_URL`,
+  `NUDENET_URL`, `READ_ONLY`, ...), which are still read, so an existing `.env` needs no renaming. `ARGUS_DARKROOM_*`
+  variables exported in the shell that runs `docker compose` now reach the container as well.
+- `.env.example` is all comments: a copy sets nothing until a line is uncommented. It used to set `SINGGUARD_URL` and
+  `AGE_URL` to ports on the host, so a new setup must set `ARGUS_DARKROOM_SINGGUARD_URL` or it starts closed, and
+  `ARGUS_DARKROOM_AGE_URL` (or the suite-wide `ARGUS_CURATOR_URL`) or it runs with no age check.
+- Every `ARGUS_DARKROOM_*` setting can be set in the suite file, where only the backend URLs and the three flags could
+  be. The environment still wins, and a value that is refused there is refused in the file.
+- Compose passes `ARGUS_DARKROOM_POLICY` to the container.
+- CI calls argus-ci v1.5.0 and runs the tests in four processes (`test-workers: 4`), so a PR waits less for them.
+- Compose mounts the suite settings directory `/etc/argus` read-only and joins gid 8120, so the container reads
+  `/etc/argus/suite.env` (`root:argus`, mode 640). The old opt-in single-file mount is gone; `compose.suite.yaml`
+  remains only as a compatibility overlay (argus-darkroom#90, argus-cortex#209).
+- Requires argus-cortex 0.23 (`>=0.23.0,<0.24`; was 0.20) and, for the `age` extra, argus-curator 0.28 (was 0.26). A
+  set but unrecognised `ALLOW_NSFW`, `DEVMODE` or `READ_ONLY` (`=enabled`) is now a configuration error that stops
+  the start, naming the variable, where it used to warn and read as off. Model-file and depth-map hashes use
+  `argus_cortex.hashing` in place of local copies. CI calls argus-ci v1.4.0; its new rules' existing hits are in
+  `.suite-rules-baseline.json`.
+- Python 3.11 is dropped (#133): 3.12 is the minimum, CI and the release install check run 3.12 and 3.13, and the
+  image builds on `python:3.13-slim`.
+
 ## [0.5.0] - 2026-12-18
 
 ### Added

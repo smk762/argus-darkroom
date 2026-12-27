@@ -20,6 +20,8 @@ Not checked out? Read https://github.com/smk762/argus-cortex/blob/main/SUITE.md
 ```bash
 make install && make test && make lint
 uv run --no-sync argus-darkroom schema --check   # after any change to models.py: run `schema`, commit the file
+# after any change to declared.py: run this without --check, commit .env.example
+uv run --no-sync python -m argus_cortex.settings --env-example argus_darkroom.declared:SETTINGS --check
 ```
 
 - Work in a worktree from `origin/dev` and open PRs into `dev` (see Branches below). Run lint, tests and
