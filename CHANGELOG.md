@@ -7,12 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-27
+
+### Security
+
+- Compose no longer passes `ARGUS_CURATOR_API_TOKEN` to the container, where `docker inspect` showed it. **If you set it
+  in `.env`, move it to `/etc/argus/suite.env`** (`root:argus`, mode 640) before you upgrade: without it a curator that
+  needs a token refuses the request, and **the age check is skipped**.
+- An error reply from the age server that repeats the token is redacted before it is cut to length. The cut could
+  leave the start of the token in the message.
+
 ### Changed
 
+- Records, images and depth maps are written with mode 600, readable by the server's user only (uid 10001 in the
+  image). A host user or another container that read them from the output directory now needs that uid, or root.
 - Every variable darkroom reads is declared in `argus_darkroom.declared`, and `.env.example` is generated from it
   (argus-cortex ADR-0010, argus-cortex#409); CI fails when the two differ. The server's variables keep their
   `ARGUS_DARKROOM_*` names. In compose's `.env` those names now work too and win over the short ones (`SINGGUARD_URL`,
-  `NUDENET_URL`, `READ_ONLY`, ...), which are still read, so an existing `.env` needs no change. `ARGUS_DARKROOM_*`
+  `NUDENET_URL`, `READ_ONLY`, ...), which are still read, so an existing `.env` needs no renaming. `ARGUS_DARKROOM_*`
   variables exported in the shell that runs `docker compose` now reach the container as well.
 - `.env.example` is all comments: a copy sets nothing until a line is uncommented. It used to set `SINGGUARD_URL` and
   `AGE_URL` to ports on the host, so a new setup must set `ARGUS_DARKROOM_SINGGUARD_URL` or it starts closed, and
