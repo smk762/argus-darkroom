@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Compose no longer passes `ARGUS_GPU_BROKER_TOKEN` to the container, where `docker inspect` showed it. **If you set it
+  in `.env`, move it to `/etc/argus/suite.env`** (`root:argus`, mode 640) before you upgrade: without it a broker that
+  needs a token refuses every lease, and **every render fails**.
+- A GPU broker that repeats the token in a refusal no longer gets it into the record or the SSE stream.
+
 ## [0.6.0] - 2026-12-27
 
 ### Security

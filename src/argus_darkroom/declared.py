@@ -241,7 +241,12 @@ GPU_BROKER_URL = Setting(
     section=_GPU,
 )
 GPU_BROKER_TOKEN = Setting(
-    "ARGUS_GPU_BROKER_TOKEN", "The suite's shared caller token (Authorization: Bearer).", secret=True, section=_GPU
+    "ARGUS_GPU_BROKER_TOKEN",
+    "The suite's shared caller token (Authorization: Bearer). For compose set it in /etc/argus/suite.env (compose does\n"
+    "not pass it through, so it stays out of `docker inspect`); for a run on the host, in ~/.config/argus/suite.env or\n"
+    "the shell.",
+    secret=True,
+    section=_GPU,
 )
 GPU_LEASE_TIMEOUT_S = Setting(
     "ARGUS_GPU_LEASE_TIMEOUT_S",

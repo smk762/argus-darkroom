@@ -310,7 +310,7 @@ suite's host-wide names, read by argus-cortex, not `ARGUS_DARKROOM_*`:
 | Variable | Default | |
 |---|---|---|
 | `ARGUS_GPU_BROKER_URL` | | Where iris listens, e.g. `http://<GPU_BROKER_HOST>:8120`. Use an IP: the container does not resolve LAN host names. Set, it selects the broker; unset gates nothing. |
-| `ARGUS_GPU_BROKER_TOKEN` | | The suite's shared caller token (`Authorization: Bearer`). A secret: the host's `.env` only. |
+| `ARGUS_GPU_BROKER_TOKEN` | | The suite's shared caller token (`Authorization: Bearer`). A secret, read from the suite file or the environment. Compose does not pass it from `.env`: put it in `/etc/argus/suite.env`. |
 | `ARGUS_GPU_BROKER_FALLBACK` | `lease` | Used while iris is unreachable, answers 5xx, or has no lease routes yet: `lease` or `none`. |
 | `ARGUS_GPU_LEASE_TIMEOUT_S` | 300 | How long a run waits for its lease. |
 
