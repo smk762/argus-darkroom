@@ -48,7 +48,7 @@ The comparison between the isolated scan and the with-prompt scan is the point o
 
 ### Input image
 
-Image-to-image adds a second input, the caller's image, and so a second pre-flight. A request carries it as `init_image` (`data_base64`: PNG, JPEG or WebP, at most 16 MiB decoded and 4096 px on an edge; `denoise` from 0.05 to 1.0, default 0.5). Anything that does not decode is a 400 before any check runs.
+Image-to-image adds a second input, the caller's image, and so a second pre-flight. A request carries it as `init_image` (`data_base64`: PNG, JPEG or WebP, a file of at most 16 MiB and at most 4096 px on an edge; `denoise` from 0.05 to 1.0, default 0.5). The 16 MiB bounds the file, that is, the bytes the base64 stands for, not the pixels. The edge bounds the pixels: it is read from the file's header and refused before any pixel is decoded, so one decoded image is at most 4096 x 4096 pixels (64 MiB at 4 bytes each). Masks and pose photos go through the same decoder with the same limits. Anything that does not decode, or is over a limit, is a 400 before any check runs.
 
 - **One image, judged and rendered.** The input is decoded once, turned upright by its EXIF orientation, made RGB and re-encoded as a PNG with no metadata. That PNG is what the checks see and what ComfyUI gets, so no second frame, alpha channel or colour profile can differ between the two.
 - **The same checks as an output.** After the text pre-flight passes: SingGuard isolated and with the framed prompt, under every selected policy, NudeNet, and the age estimate when available, then the [outcome table](#verdicts) with the request's enforcing policy and threshold. The age estimate is never sent to SingGuard.

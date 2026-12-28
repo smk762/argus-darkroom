@@ -314,7 +314,10 @@ suite's host-wide names, read by argus-cortex, not `ARGUS_DARKROOM_*`:
 | `ARGUS_GPU_BROKER_FALLBACK` | `lease` | Used while iris is unreachable, answers 5xx, or has no lease routes yet: `lease` or `none`. |
 | `ARGUS_GPU_LEASE_TIMEOUT_S` | 300 | How long a run waits for its lease. |
 
-The URL and the token are all it takes. The tenant and its kind defaults come from the committed
+The URL and the token are all it takes over https. Over plain `http://`, as in the example, also list the broker's host in
+`ARGUS_PLAIN_HTTP_KEY_HOSTS` (`<GPU_BROKER_HOST>:8120`), unless it is loopback. Otherwise the token is held back, with a
+warning in the log at startup, and every lease uses `ARGUS_GPU_BROKER_FALLBACK` as if iris were down: renders still run,
+but iris neither queues nor places them. The tenant and its kind defaults come from the committed
 [`gpu-tenant.yaml`](gpu-tenant.yaml), which the image ships at `/app/gpu-tenant.yaml` where argus-cortex finds it, and
 the server registers it with iris at startup (and signs off at shutdown), not at its first lease. Registration never
 holds up startup. `ARGUS_GPU_COORDINATOR=lease` (a host-wide lock file) or `none` overrides the choice.
