@@ -323,6 +323,18 @@ def test_purge_after_a_restart_still_clears_the_nodes_the_broker_used(tmp_path, 
         assert other.history == {}
 
 
+def test_purge_clears_the_configured_comfyui_the_broker_used_after_the_setting_changed(
+    tmp_path, singguard, nudenet
+) -> None:
+    with FakeComfyUI() as old, FakeComfyUI() as new:
+        rig = Rig(tmp_path, singguard, old, nudenet, devmode=True)
+        assert rig.generate(rig.engine(gpu_coordinator=Recording(base_url=old.url))).outcome == "passed"
+        old.history["left"] = {"prompt": [1, "left", {}, {"client_id": CLIENT_PREFIX + "x"}, []]}
+        rig.comfyui, rig.settings = new, replace(rig.settings, comfyui_url=new.url)
+        assert _purge(rig)["comfyui_history"] == 1
+        assert old.history == {}
+
+
 def test_purge_clears_a_node_another_process_used_since_the_server_started(tmp_path, singguard, nudenet) -> None:
     with FakeComfyUI() as comfyui, FakeComfyUI() as other:
         rig = Rig(tmp_path, singguard, comfyui, nudenet, devmode=True)
