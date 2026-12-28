@@ -330,7 +330,8 @@ holds up startup. `ARGUS_GPU_COORDINATOR=lease` (a host-wide lock file) or `none
   reason says so; nothing retries it. A failed expansion lease is `expansion failed: ...` like any failed expansion.
 - **Every ComfyUI is checked.** The output-node check runs once per workflow on each ComfyUI darkroom renders on, the
   prompt is deleted from the history of the ComfyUI that rendered it, and `POST /purge` clears every ComfyUI the
-  broker has sent work to since the server started.
+  broker has ever sent work to. Their URLs are kept in `comfyui-nodes.json` under `OUTPUT_ROOT`, so a restart forgets
+  none; a node that is gone for good makes `comfyui_history` null until its URL is taken out of that file.
 - In the container, the `lease` fallback orders darkroom's own runs only: no lock directory is shared with the host.
 
 Policies are chosen by name (`default`, `adult`, `adult-granular`, `adult-cautious`, `adult-cinematic`); a request cannot carry policy

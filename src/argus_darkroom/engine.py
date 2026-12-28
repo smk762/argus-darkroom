@@ -194,9 +194,12 @@ class Engine:
         self.guard = guard or Guard(settings.singguard_url, settings.thinking)
         self.store = store or RecordStore(settings.output_root)
         self.comfyui = comfyui or ComfyUIClient(settings.comfyui_url)
-        # ComfyUI on the nodes the GPU broker sent work to, by base URL, so a purge can reach every one of them.
+        # ComfyUI on the nodes the GPU broker sent work to, by base URL, so a purge can reach every one of them. The
+        # store keeps the URLs: a prompt left on a node before a restart is still darkroom's to clear.
         self._comfyui_at: dict[str, ComfyUIClient] = {}
+        self.comfyui_nodes_known = True  # False when that list could not be read or added to
         self._comfyui_lock = threading.Lock()
+        self.load_comfyui_nodes()
         # The host-wide ARGUS_GPU_* environment: the broker when ARGUS_GPU_BROKER_URL is set, otherwise no gating.
         self.gpu = gpu_coordinator or gpu.default_coordinator()
         self.models = models or ModelLibrary(settings.models_root)
@@ -508,25 +511,51 @@ class Engine:
 
     # -- GPU leases -------------------------------------------------------------------------------------
 
+    def load_comfyui_nodes(self) -> None:
+        """Add the nodes the store lists. A purge calls it again: another process on the same output root
+        (``argus-darkroom generate`` beside the server) may have added some since."""
+        with self._comfyui_lock:
+            try:
+                for url in self.store.comfyui_nodes():
+                    if url != self.comfyui.base_url and url not in self._comfyui_at:
+                        self._comfyui_at[url] = self._comfyui_client(url)
+            except (OSError, ValueError) as exc:
+                logger.warning("comfyui.nodes_unreadable", error=str(exc))
+                self.comfyui_nodes_known = False
+
     def comfyui_clients(self) -> list[ComfyUIClient]:
-        """The configured ComfyUI and every other one the GPU broker has sent work to."""
+        """The configured ComfyUI and every other one the GPU broker has sent work to, before a restart too."""
         with self._comfyui_lock:
             return [self.comfyui, *self._comfyui_at.values()]
 
+    def _comfyui_client(self, base_url: str) -> ComfyUIClient:
+        return ComfyUIClient(base_url, timeout=self.comfyui.timeout, http_timeout=self.comfyui.http_timeout)
+
     def _comfyui_for(self, base_url: str | None) -> ComfyUIClient:
         """The ComfyUI at the URL a lease named; the configured one when it named none."""
-        if not base_url or base_url.strip().rstrip("/") == self.comfyui.base_url:
+        if not base_url:
             return self.comfyui
         key = base_url.strip().rstrip("/")
         with self._comfyui_lock:
+            if key == self.comfyui.base_url:
+                self._save_comfyui_node(key)  # the setting may name another ComfyUI by the time of a purge
+                return self.comfyui
             client = self._comfyui_at.get(key)
             if client is None:
                 try:
-                    client = ComfyUIClient(key, timeout=self.comfyui.timeout, http_timeout=self.comfyui.http_timeout)
+                    client = self._comfyui_client(key)
                 except ValueError as exc:
                     raise GenerationError(f"the GPU broker named an unusable ComfyUI URL: {exc}") from exc
                 self._comfyui_at[key] = client
+                self._save_comfyui_node(key)
         return client
+
+    def _save_comfyui_node(self, base_url: str) -> None:
+        try:
+            self.store.add_comfyui_node(base_url)
+        except (OSError, ValueError) as exc:  # costs a later purge its certainty, not this run its image
+            logger.warning("comfyui.node_not_saved", error=str(exc))
+            self.comfyui_nodes_known = False
 
     @contextlib.contextmanager
     def _comfyui_lease(self, footprint: gpu.Footprint, caller: str, priority: PriorityClass) -> Iterator[ComfyUIClient]:

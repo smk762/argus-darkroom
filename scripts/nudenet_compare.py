@@ -53,6 +53,8 @@ def from_records(root: Path) -> list[Item]:
             record = json.loads(record_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
+        if not isinstance(record, dict):  # the store's comfyui-nodes.json is a list
+            continue
         image = record.get("image") or {}
         png = root / f"{record_path.stem}.png"
         if not image.get("path") or not png.is_file():

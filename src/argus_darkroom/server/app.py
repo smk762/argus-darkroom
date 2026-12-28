@@ -795,8 +795,10 @@ def create_app(engine: Engine | None = None, settings: Settings | None = None) -
 
             try:
                 removed = await run_in_threadpool(purge_files)
-                history: int | None = 0
-                # The configured ComfyUI and every one the GPU broker sent work to.
+                await run_in_threadpool(engine.load_comfyui_nodes)
+                # The configured ComfyUI and every one the GPU broker sent work to. No count when that list is not
+                # known to be whole: a number would say every one was cleared.
+                history: int | None = 0 if engine.comfyui_nodes_known else None
                 for comfyui in engine.comfyui_clients():
                     try:
                         cleared = await run_in_threadpool(comfyui.purge_history)
