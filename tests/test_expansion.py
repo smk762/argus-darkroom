@@ -8,8 +8,7 @@ from dataclasses import replace
 
 import pytest
 from fakes import FakeOllama, policy_of, safe_answer, unsafe_answer
-from rig import ILLEGAL_A, is_image_scan, nsfw
-from starlette.testclient import TestClient
+from rig import ILLEGAL_A, TestClient, is_image_scan, nsfw
 from test_server import BODY, stream_events
 
 from argus_darkroom.expansion import MAX_CHARS, SYSTEM_PROMPT, ExpansionError, OllamaExpander, clean

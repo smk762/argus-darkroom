@@ -12,8 +12,7 @@ from argus_cortex.gpu import GpuLease, GpuLeaseRefused, GpuLeaseTimeout, build_c
 from argus_cortex.gpu_wire import load_tenant_manifest
 from fake_comfyui import FakeComfyUI, event
 from fakes import FakeIris
-from fastapi.testclient import TestClient
-from rig import Rig
+from rig import Rig, TestClient
 from test_server import BODY, generate, stream_events
 
 from argus_darkroom import gpu
