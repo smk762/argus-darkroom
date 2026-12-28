@@ -2,7 +2,8 @@
 
 What must never happen in argus-darkroom, and the check that enforces each rule: a failing test names its row. A rule
 with no check yet stays in [CLAUDE.md](CLAUDE.md), which keeps only what no check catches. `suite-rules` is argus-ci's
-lint catalogue (the CI job of that name, with an empty `.suite-rules-baseline.json`).
+lint catalogue (the CI job of that name). `.suite-rules-baseline.json` lists the violations it accepts, and may only
+shrink.
 
 | Never | Enforced by |
 |---|---|
@@ -60,3 +61,5 @@ lint catalogue (the CI job of that name, with an empty `.suite-rules-baseline.js
 | A workflow action that is not what was pinned: an `smk762/argus-ci` SHA with no release tag signed by the key in `.bolt/argus-ci-release-signers` (or whose signed BLAKE3 tree digest differs), or a third-party SHA whose digest is missing from or differs from `.bolt/pins.lock` | `pins.yml` → `git bolt verify pins` (argus-ci ADR-0013) |
 | A declared secret in a compose service's `environment` or an `env_file`, where `docker inspect` shows it | `test_compose::test_compose_puts_no_declared_secret_in_the_environment` |
 | The GPU broker's token in a record or the SSE stream, when the broker repeats it in a refusal | `test_gpu::test_a_token_the_broker_repeats_is_not_in_the_record_or_the_stream` |
+| argus-puppet's replies parsed with models of darkroom's own, instead of `argus_cortex.pose_wire` | `test_must_never::test_puppets_replies_are_read_with_cortexs_wire_models`, `test_pose::test_a_pose_result_that_breaks_puppets_contract_is_refused` |
+| A backend called with an opener of darkroom's own, or a backend's redirect followed: calls go through `argus_cortex.net` (`open_peer`, `fetch`) | `test_must_never::test_backends_are_called_through_cortexs_openers`, `::test_a_backend_that_redirects_is_not_followed`, `test_pose::test_a_redirect_from_puppet_is_not_followed` |

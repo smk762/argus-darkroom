@@ -76,7 +76,7 @@ def test_the_manifest_validates_and_matches_the_lease_figures() -> None:
         kind = manifest.kind_for(footprint.kind)
         assert kind is not None, footprint.kind
         assert (kind.vram_mb, kind.model_mb) == (footprint.vram_mb, footprint.model_mb)
-        assert kind.preemptible is False  # a render cannot stop part way
+        assert kind.preemptible is footprint.preemptible is False  # a render cannot stop part way
         if target:
             assert kind.target == target
     assert manifest.kind_for("expand").target.startswith("ollama:")

@@ -18,11 +18,11 @@ Do not rebuild these.
 
 - **ComfyUI** (`:8188`) generates. Darkroom sends it a workflow and collects the image over the websocket. Image-to-image needs one custom node of darkroom's own, `DarkroomLoadImageBase64` (vendored in `comfyui/`), which reads the input image from a base64 string in the graph instead of from ComfyUI's `input/` folder. Inpainting also needs `DarkroomLoadMaskBase64`, in the same file, which does the same for the mask.
 - **Ollama** (`:11434`), optional, expands a short prompt. It is never a guard.
-- **SingGuard server**: agent-composer's `/api/guard/check` (`:9150`, Ollama GGUF `SingGuard-4b`). It accepts `input`, an optional `image_base64`, `input_role`, `policy` text and `thinking` (`fast`, `fast-slow`, `slow`, `cascade`), and answers `{safe, verdict, rule, rule_text, explanation, categories, model, thinking, elapsed_ms}`. A text-only check (no image) is how pre-flight works. Darkroom depends on that PR (agent-composer #4) being merged. A separate argus moderation-service package may replace it later; the client must not care which.
+- **SingGuard server**: argus-retina's `/api/guard/check` (`:8134`, `SingGuard-4b`). It accepts `input`, an optional `image_base64`, `input_role`, `policy` text and `thinking` (`fast`, `fast-slow`, `slow`, `cascade`), and answers `{safe, verdict, rule, explanation, categories, model, thinking, elapsed_ms}`. A text-only check (no image) is how pre-flight works. Darkroom reaches it only through cortex's `SingGuardClient`, so any server that answers this contract will do.
 - **NudeNet server**, over HTTP. Never imported (AGPL).
-- **argus-cortex** (`>=0.4.6,<0.5`):
+- **argus-cortex** (the version `pyproject.toml` pins):
   - `moderation.SingGuardClient` / `NudeNetClient` / `exposed_score`.
-  - New in 0.4.2: `SingGuardClient.check_text()`, and `moderation.policies`: the named policy texts (moved from curator's `guard.py`) and the per-policy table of illegal rules.
+  - `SingGuardClient.check_text()`, and `moderation.policies`: the named policy texts (moved from curator's `guard.py`) and the per-policy table of illegal rules.
   - `server.WriteGuard` / `cross_site_refuse` / `env_flag`.
   - `wire.make_versioned_base` and `render_schema` for the record's wire schema.
 - **curator's face and age pipeline** (`argus_curator.faces.detect_faces`, `argus_curator.mivolo`). It is optional, behind darkroom's `[age]` extra, which pulls `argus-curator[faces]` and runs in process. `detect_faces` takes `(rel, abs, bytes)` items, so the image is judged from memory and nothing is written to disk. MiVOLO needs its ONNX file (`mivolo-convert`). When the extra or the weights are missing, the age check is skipped and `/health` says so.
@@ -280,7 +280,7 @@ A deleted record has no pixels, thumbnail or preview of any kind; those would be
 ```
 safelight :3000 ──▶ argus-darkroom :8106 ──▶ ComfyUI :8188
                      record store            Ollama :11434 (optional)
-                     output root             SingGuard :9150 (agent-composer)
+                     output root             SingGuard :8134 (argus-retina)
                                              NudeNet
                                              argus-puppet :8220 (optional, pose input)
 ```
@@ -341,7 +341,7 @@ Deferred until before a public launch:
 
 ## Build order
 
-The order the first release was built in, kept for its reasoning. Steps 1 to 7 are done. Step 8 is still open: darkroom still has its own ComfyUI client.
+The order the first release was built in, kept for its reasoning: the versions and ports in it are of that time. Steps 1 to 7 are done. Step 8 is still open: darkroom still has its own ComfyUI client.
 
 1. **Cortex 0.4.2**, a separate PR in argus-core: `check_text()` and `moderation.policies` (the texts, the illegal table and `mode()`). Curator then imports its policies from cortex (a PR into curator `dev`).
 2. **Engine without generation.** Assemble the prompt, frame it, run pre-flight, compute the outcome table and write records, all tested against fakes. Run the pre-flight evaluation against :9150.

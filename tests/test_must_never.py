@@ -2,18 +2,24 @@
 
 from __future__ import annotations
 
+import ast
 import base64
 import binascii
 import json
 import re
 import subprocess
 import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from rig import EXAMPLES, Rig
 from test_img2img import FakeAge, init
 
+from argus_darkroom.age import remote_age_status
+from argus_darkroom.comfyui import ComfyUIClient
 from argus_darkroom.models import RECORD_VERSION, GenerationRecord
+from argus_darkroom.server.app import probe
 
 ROOT = Path(__file__).resolve().parent.parent
 FROZEN_FIELDS = Path(__file__).resolve().parent / "data" / f"record-{RECORD_VERSION.split('.')[0]}.0-fields.txt"
@@ -136,3 +142,53 @@ def test_no_policy_text_is_copied_out_of_cortex() -> None:
         if len(line) > 40 and line in source
     ]
     assert copied == []
+
+
+# --- cortex's helpers are used, not copied (SUITE.md, "Need it? Use it") -------------------------------------------
+
+
+def test_puppets_replies_are_read_with_cortexs_wire_models() -> None:
+    """``puppet.py`` declares no reply model of its own: the only classes in it are its error, client and result."""
+    tree = ast.parse((ROOT / "src/argus_darkroom/puppet.py").read_text(encoding="utf-8"))
+    bases = {n.name: [ast.unparse(b) for b in n.bases] for n in ast.walk(tree) if isinstance(n, ast.ClassDef)}
+    assert bases == {"PoseUnavailable": ["RuntimeError"], "PoseRead": [], "PuppetClient": []}
+    imported = {a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module == "argus_cortex.pose_wire"
+                for a in n.names}  # fmt: skip
+    assert imported >= {"PoseResult", "PoseAdherence"}
+
+
+def test_backends_are_called_through_cortexs_openers() -> None:
+    """No module opens a URL with urllib itself: ``net.open_peer`` and ``net.fetch`` refuse a redirect to another host
+    and ignore the environment's proxies."""
+    own = re.compile(r"\b(urlopen|build_opener|OpenerDirector|install_opener)\(")
+    files = sorted((ROOT / "src").rglob("*.py"))
+    assert files
+    assert [f.name for f in files if own.search(f.read_text(encoding="utf-8"))] == []
+
+
+def test_a_backend_that_redirects_is_not_followed() -> None:
+    """ComfyUI's GETs, the age check's health probe and the server's probe stay on the host that was configured."""
+    hits: list[str] = []
+
+    class Redirect(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            hits.append(self.path)
+            self.send_response(302)
+            self.send_header("Location", f"http://localhost:{self.server.server_address[1]}/elsewhere")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Redirect)
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_address[1]}"
+        assert ComfyUIClient(url).engine_version() == "unknown"
+        assert remote_age_status(url).available is False
+        assert probe(url) is True  # it answered: up
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert len(hits) == 3 and "/elsewhere" not in hits

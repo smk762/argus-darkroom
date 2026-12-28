@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   needs a token refuses every lease, and **every render fails**.
 - A GPU broker that repeats the token in a refusal no longer gets it into the record or the SSE stream.
 
+### Changed
+
+- A redirect from ComfyUI, Ollama or curator is no longer followed. If one of them sits behind a proxy that redirects
+  (`http` to `https`, say), set its URL to the final address.
+- argus-puppet's answers are read with `argus_cortex.pose_wire`, which is stricter: one that breaks puppet's contract
+  fails the pose input, or is noted on the pose check, instead of being read in part.
+- The docs and `.env.example` name argus-retina (`:8134`) as the SingGuard server. A URL you have already set is not
+  affected.
+
 ## [0.6.0] - 2026-12-27
 
 ### Security

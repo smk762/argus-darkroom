@@ -20,7 +20,7 @@ and keeps the record. Its demo UI is `argus-safelight`. Part of the
 ```
 safelight :3000 ──▶ argus-darkroom :8106 ──▶ ComfyUI :8188
                      record store            Ollama :11434 (optional)
-                     output root             SingGuard :9150
+                     output root             SingGuard :8134
                                              NudeNet
 ```
 
@@ -66,7 +66,7 @@ You need the services darkroom reaches by URL:
   `DarkroomLoadImageBase64` and `DarkroomLoadMaskBase64` nodes (below).
 - **argus-puppet**, optional, for [pose input](#pose-input): it reads a pose photo's keypoints, and draws the
   skeleton of a pose from a photo or from keypoints.
-- **SingGuard** (agent-composer's `/api/guard/check`). **Required**: darkroom never runs unguarded, and with no
+- **SingGuard** (argus-retina's `/api/guard/check`). **Required**: darkroom never runs unguarded, and with no
   SingGuard URL (`ARGUS_DARKROOM_SINGGUARD_URL`, or the suite-wide `ARGUS_SINGGUARD_URL`) nothing is generated: the
   server starts closed (see [Without SingGuard](#without-singguard)) and the CLI exits 1.
 - **NudeNet**. Without it, SFW generation is unavailable (HTTP 400) because every SFW output would be omitted.
@@ -99,7 +99,7 @@ without them the age check is skipped and the GPU broker refuses every render.
 
 ```bash
 uv pip install "argus-darkroom[server,cli]"
-export ARGUS_DARKROOM_SINGGUARD_URL=http://localhost:9150
+export ARGUS_DARKROOM_SINGGUARD_URL=http://localhost:8134
 export ARGUS_DARKROOM_MODELS_ROOT=/path/to/ComfyUI/models
 export ARGUS_DARKROOM_WORKFLOW=examples/workflows   # a directory: one template per family and LoRA count
 argus-darkroom serve            # 127.0.0.1:8106

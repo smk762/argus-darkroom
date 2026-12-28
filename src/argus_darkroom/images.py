@@ -12,12 +12,12 @@ from __future__ import annotations
 
 import base64
 import binascii
-import hashlib
 import io
 from dataclasses import dataclass
 from functools import cached_property
 
 import imagehash
+from argus_cortex.hashing import sha256_hex
 from PIL import Image, ImageOps
 
 from argus_darkroom.models import ImageRecord
@@ -54,7 +54,7 @@ def describe(data: bytes, *, allow_blank: bool = False) -> ImageRecord:
         raise UnreadableImage(f"the image cannot be decoded: {exc}") from exc
     if blank and not allow_blank:
         raise BlankImage("the render came back blank: every pixel is the same colour")
-    return ImageRecord(sha256=hashlib.sha256(data).hexdigest(), phash=phash, width=width, height=height)
+    return ImageRecord(sha256=sha256_hex(data), phash=phash, width=width, height=height)
 
 
 @dataclass(frozen=True)
@@ -110,7 +110,7 @@ def _decode_upright(data_base64: str, what: str) -> tuple[Image.Image, str]:
         raise
     except Exception as exc:  # a malformed header or EXIF block can raise anything (struct.error, KeyError, ...)
         raise UnreadableImage(f"{what} cannot be decoded as PNG, JPEG or WebP: {exc}") from exc
-    return upright, hashlib.sha256(data).hexdigest()
+    return upright, sha256_hex(data)
 
 
 def load_input(data_base64: str, what: str = "the init image") -> InputImage:
@@ -181,7 +181,7 @@ def load_mask(data_base64: str, size: tuple[int, int]) -> InputMask:
     png = buf.getvalue()
     return InputMask(
         png=png,
-        sha256=hashlib.sha256(png).hexdigest(),
+        sha256=sha256_hex(png),
         source_sha256=source_sha256,
         width=binary.width,
         height=binary.height,
@@ -246,7 +246,7 @@ def load_control(data: bytes, size: tuple[int, int]) -> ControlImage:
     buf = io.BytesIO()
     rgb.save(buf, "PNG")
     png = buf.getvalue()
-    return ControlImage(png=png, sha256=hashlib.sha256(png).hexdigest(), width=rgb.width, height=rgb.height)
+    return ControlImage(png=png, sha256=sha256_hex(png), width=rgb.width, height=rgb.height)
 
 
 def place_control(drawing: ControlImage, canvas: tuple[int, int], offset: tuple[int, int]) -> ControlImage:
@@ -266,4 +266,4 @@ def place_control(drawing: ControlImage, canvas: tuple[int, int], offset: tuple[
     buf = io.BytesIO()
     whole.save(buf, "PNG")
     png = buf.getvalue()
-    return ControlImage(png=png, sha256=hashlib.sha256(png).hexdigest(), width=canvas[0], height=canvas[1])
+    return ControlImage(png=png, sha256=sha256_hex(png), width=canvas[0], height=canvas[1])

@@ -39,7 +39,6 @@ drawing, never the pose photo: the photo is checked like any input, and only its
 from __future__ import annotations
 
 import copy
-import hashlib
 import json
 import posixpath
 import re
@@ -47,6 +46,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, get_args
+
+from argus_cortex.hashing import sha256_hex
 
 from argus_darkroom.models import LoRARef, SamplingParams
 
@@ -238,7 +239,7 @@ class RenderParams:
 
 def template_sha256(template: dict) -> str:
     """The sha256 of the template in canonical form, so formatting changes do not change the identity."""
-    return hashlib.sha256(json.dumps(template, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return sha256_hex(json.dumps(template, sort_keys=True, separators=(",", ":")).encode())
 
 
 def parse_workflow(

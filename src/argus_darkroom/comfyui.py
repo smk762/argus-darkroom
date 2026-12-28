@@ -28,12 +28,12 @@ from dataclasses import dataclass
 from http.client import HTTPException
 
 import structlog
+from argus_cortex.net import UrlRefused, open_peer
 from websockets.exceptions import WebSocketException
 from websockets.sync.client import ClientConnection, connect
 
 logger = structlog.get_logger()
 
-_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 HEADER_BYTES = 8
 # Every run uses a client id with this prefix. ComfyUI keeps it in the history entry, which is how a purge finds
 # the prompts darkroom sent (and only those) if a delete was ever missed.
@@ -102,8 +102,10 @@ class ComfyUIClient:
             raise GenerationError(f"refusing a non-http(s) URL: {url!r}")
         req = urllib.request.Request(url, data=data, method=method, headers={"Content-Type": "application/json"})
         try:
-            with _OPENER.open(req, timeout=self.http_timeout) as resp:
+            with open_peer(req, timeout=self.http_timeout) as resp:
                 raw = resp.read()
+        except UrlRefused as exc:  # its text is not repeated: the URL may hold a credential
+            raise GenerationError("the ComfyUI URL is not a plain http(s) URL") from exc
         except urllib.error.HTTPError as exc:
             detail = exc.read(2000).decode("utf-8", "replace")
             exc.close()

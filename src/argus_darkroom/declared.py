@@ -62,10 +62,10 @@ COMPOSE_SAFELIGHT_CONTEXT = Setting(
 # ── Guards ───────────────────────────────────────────────────────────
 SINGGUARD_URL = _own(
     "SINGGUARD_URL",
-    "Required, here or as ARGUS_SINGGUARD_URL: SingGuard (agent-composer's /api/guard/check). Darkroom never runs\n"
+    "Required, here or as ARGUS_SINGGUARD_URL: SingGuard (argus-retina's /api/guard/check). Darkroom never runs\n"
     "unguarded: without a SingGuard URL (or with `off`, or one that is not a URL) the server starts closed. Every\n"
     "generation and check answers 503 and GET /health says which variable to set.",
-    example="http://host.docker.internal:9150",
+    example="http://host.docker.internal:8134",
     section=_GUARD,
 )
 NUDENET_URL = _own(
