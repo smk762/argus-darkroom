@@ -200,10 +200,10 @@ def test_a_prompt_whose_reply_was_lost_is_stopped_and_cleared() -> None:
 def test_a_prompt_whose_reply_was_lost_and_then_finished_is_cleared() -> None:
     with FakeComfyUI() as fake:
         fake.lose_prompt_reply = True
-        fake.history["theirs"] = {"prompt": [1, "theirs", {}, {"client_id": "someone-else"}, []]}
+        fake.history["left"] = {"prompt": [1, "left", {}, {"client_id": "someone-else"}, []]}
         with pytest.raises(GenerationError, match="request failed"):
             client(fake).render(GRAPH, "9")
-        assert fake.queued == [] and list(fake.history) == ["theirs"]
+        assert fake.queued == [] and list(fake.history) == ["left"]
 
 
 def test_a_refused_prompt_is_not_looked_for(comfyui) -> None:
