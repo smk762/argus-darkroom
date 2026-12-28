@@ -323,6 +323,17 @@ def test_purge_after_a_restart_still_clears_the_nodes_the_broker_used(tmp_path, 
         assert other.history == {}
 
 
+def test_purge_clears_a_node_another_process_used_since_the_server_started(tmp_path, singguard, nudenet) -> None:
+    with FakeComfyUI() as comfyui, FakeComfyUI() as other:
+        rig = Rig(tmp_path, singguard, comfyui, nudenet, devmode=True)
+        server = TestClient(create_app(rig.engine()))
+        # `argus-darkroom generate` beside the server: its own engine on the same output root.
+        rig.generate(rig.engine(gpu_coordinator=Recording(base_url=other.url)))
+        other.history["left"] = {"prompt": [1, "left", {}, {"client_id": CLIENT_PREFIX + "x"}, []]}
+        assert server.post("/purge", json={"confirm": "purge"}).json()["comfyui_history"] == 1
+        assert other.history == {}
+
+
 @pytest.mark.parametrize("content", ["not json", "{}", '["ftp://elsewhere"]'])
 def test_purge_gives_no_count_when_it_cannot_tell_which_nodes_were_used(rig, content) -> None:
     rig.settings = replace(rig.settings, devmode=True)

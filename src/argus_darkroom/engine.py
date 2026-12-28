@@ -198,13 +198,8 @@ class Engine:
         # store keeps the URLs: a prompt left on a node before a restart is still darkroom's to clear.
         self._comfyui_at: dict[str, ComfyUIClient] = {}
         self.comfyui_nodes_known = True  # False when that list could not be read or added to
-        try:
-            nodes = self.store.comfyui_nodes()
-            self._comfyui_at = {url: self._comfyui_client(url) for url in nodes if url != self.comfyui.base_url}
-        except (OSError, ValueError) as exc:
-            logger.warning("comfyui.nodes_unreadable", error=str(exc))
-            self.comfyui_nodes_known = False
         self._comfyui_lock = threading.Lock()
+        self.load_comfyui_nodes()
         # The host-wide ARGUS_GPU_* environment: the broker when ARGUS_GPU_BROKER_URL is set, otherwise no gating.
         self.gpu = gpu_coordinator or gpu.default_coordinator()
         self.models = models or ModelLibrary(settings.models_root)
@@ -515,6 +510,18 @@ class Engine:
         )
 
     # -- GPU leases -------------------------------------------------------------------------------------
+
+    def load_comfyui_nodes(self) -> None:
+        """Add the nodes the store lists. A purge calls it again: another process on the same output root
+        (``argus-darkroom generate`` beside the server) may have added some since."""
+        with self._comfyui_lock:
+            try:
+                for url in self.store.comfyui_nodes():
+                    if url != self.comfyui.base_url and url not in self._comfyui_at:
+                        self._comfyui_at[url] = self._comfyui_client(url)
+            except (OSError, ValueError) as exc:
+                logger.warning("comfyui.nodes_unreadable", error=str(exc))
+                self.comfyui_nodes_known = False
 
     def comfyui_clients(self) -> list[ComfyUIClient]:
         """The configured ComfyUI and every other one the GPU broker has sent work to, before a restart too."""
