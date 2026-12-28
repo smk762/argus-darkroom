@@ -97,4 +97,8 @@ ignore = ["E501", "B008"]
 # insightface (from argus-curator[faces]) declares opencv-python (GUI), while
 # argus-curator[faces] also depends on opencv-python-headless; both provide `cv2`.
 exclude-dependencies = ["opencv-python"]
+# A dependency cooldown: resolve no release younger than a week, so a malicious or broken upload has time to be caught
+# and yanked first. The suite's own libraries are released in step with darkroom, so they are exempt.
+exclude-newer = "7 days"
+exclude-newer-package = { argus-cortex = false, argus-curator = false }
 
