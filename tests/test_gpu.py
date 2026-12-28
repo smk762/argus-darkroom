@@ -306,6 +306,30 @@ def test_purge_clears_darkroom_prompts_on_every_comfyui_the_broker_used(tmp_path
         assert other.history == {}
 
 
+def _purge(rig: Rig) -> dict:
+    r = TestClient(create_app(rig.engine())).post("/purge", json={"confirm": "purge"})
+    assert r.status_code == 200
+    return r.json()
+
+
+def test_purge_after_a_restart_still_clears_the_nodes_the_broker_used(tmp_path, singguard, nudenet) -> None:
+    with FakeComfyUI() as comfyui, FakeComfyUI() as other:
+        rig = Rig(tmp_path, singguard, comfyui, nudenet, devmode=True)
+        before = rig.engine(gpu_coordinator=Recording(base_url=other.url + "/"))
+        rig.generate(before)  # sent to the other node, whatever came of it
+        other.history["left"] = {"prompt": [1, "left", {}, {"client_id": CLIENT_PREFIX + "x"}, []]}
+        # A new engine on the same output root is what a restart leaves: nothing in memory.
+        assert _purge(rig)["comfyui_history"] == 1
+        assert other.history == {}
+
+
+@pytest.mark.parametrize("content", ["not json", "{}", '["ftp://elsewhere"]'])
+def test_purge_gives_no_count_when_it_cannot_tell_which_nodes_were_used(rig, content) -> None:
+    rig.settings = replace(rig.settings, devmode=True)
+    (rig.engine().store.root / "comfyui-nodes.json").write_text(content)
+    assert _purge(rig)["comfyui_history"] is None
+
+
 # --- through cortex's broker client, against a fake iris -----------------------------------------------------
 
 

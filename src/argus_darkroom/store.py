@@ -22,6 +22,7 @@ from argus_darkroom.models import GenerationRecord, Outcome
 # length up to 128, none of which a record id has.
 _ID = re.compile(r"[0-9a-f]{32}")
 DEPTH_SUFFIX = ".depth.png"
+NODES_FILE = "comfyui-nodes.json"  # not a record id, so no record route or purge ever takes it for a record
 
 
 def new_id() -> str:
@@ -78,6 +79,23 @@ class RecordStore:
         image)."""
         self.depth_path(record_id).unlink(missing_ok=True)
         self.image_path(record_id).unlink(missing_ok=True)
+
+    def comfyui_nodes(self) -> list[str]:
+        """The base URLs of the ComfyUIs the GPU broker has sent work to, from this run of the server or an earlier
+        one. Raises :class:`ValueError` or :class:`OSError` for a file that cannot be read: "none" would be a claim."""
+        path = self.root / NODES_FILE
+        if not path.exists():
+            return []
+        nodes = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(nodes, list) or not all(isinstance(n, str) for n in nodes):
+            raise ValueError(f"{NODES_FILE} is not a list of URLs")
+        return nodes
+
+    def add_comfyui_node(self, base_url: str) -> None:
+        """Remember *base_url*, so a purge after a restart still reaches it."""
+        nodes = self.comfyui_nodes()
+        if base_url not in nodes:
+            write_atomic(self.root / NODES_FILE, json.dumps([*nodes, base_url]))
 
     def exists(self, record_id: str) -> bool:
         """Whether *record_id* has a record file, readable or not."""
