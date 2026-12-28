@@ -56,7 +56,8 @@ services:
       # .env.example says `none` beside a placeholder broker URL: blank here, that URL would select the broker).
       ARGUS_GPU_COORDINATOR: ${ARGUS_GPU_COORDINATOR:-}
       ARGUS_GPU_BROKER_URL: ${ARGUS_GPU_BROKER_URL:-}
-      ARGUS_GPU_BROKER_TOKEN: ${ARGUS_GPU_BROKER_TOKEN:-}
+      # The broker's token (ARGUS_GPU_BROKER_TOKEN) is read from the mounted suite file, like curator's above: passed
+      # here, `docker inspect` would show it.
       ARGUS_GPU_BROKER_FALLBACK: ${ARGUS_GPU_BROKER_FALLBACK:-lease}
       ARGUS_GPU_LEASE_TIMEOUT_S: ${ARGUS_GPU_LEASE_TIMEOUT_S:-}
       # The argus.peer label, repeated: a process cannot read its own labels. /health reports it as `peer`.

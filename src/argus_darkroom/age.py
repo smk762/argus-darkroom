@@ -32,6 +32,7 @@ from argus_cortex.peers import peer_auth_headers
 
 from argus_darkroom.httpread import read_capped
 from argus_darkroom.models import AgeRecord, FaceAge, PersonAge
+from argus_darkroom.redact import redact_token
 
 logger = structlog.get_logger()
 
@@ -156,18 +157,8 @@ class HttpAgeEstimator:
                     detail = ""
             hint = _TOKEN_HINT if exc.code == 401 else ""
             # The body is the server's text. If it echoes the bearer token, that must not reach the message.
-            auth = req.get_header("Authorization") or ""
-            if auth.lower().startswith("bearer "):
-                secret = auth.split(" ", 1)[1].strip()
-                if secret:
-                    detail = detail.replace(secret, "[redacted]")
-                    # The read itself can stop inside the token. Drop a trailing prefix of the secret.
-                    # A prefix shorter than 8 is too easy to match by accident.
-                    floor = min(8, len(secret))
-                    for n in range(min(len(secret) - 1, len(detail)), floor - 1, -1):
-                        if n >= floor and detail.endswith(secret[:n]):
-                            detail = detail[:-n] + "[redacted]"
-                            break
+            scheme, _, token = (req.get_header("Authorization") or "").partition(" ")
+            detail = redact_token(detail, token if scheme.lower() == "bearer" else None)
             detail = detail[:200]
             raise AgeUnavailable(f"age check returned HTTP {exc.code}: {detail}{hint}") from exc
         except (urllib.error.URLError, HTTPException, OSError, TimeoutError, ValueError) as exc:

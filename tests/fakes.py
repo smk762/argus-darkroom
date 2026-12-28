@@ -299,6 +299,7 @@ class FakeIris:
         self.base_url = base_url
         self.queue_polls = 0
         self.refuse = False
+        self.forbid: str | None = None  # answers every POST /leases 403 with this body
         self.no_leases = False
         self.tenants: list[dict] = []
         self.leases: list[dict] = []
@@ -350,6 +351,9 @@ class FakeIris:
                     self._send(200, {})
                 elif self.path == "/leases":
                     fake.leases.append(body)
+                    if fake.forbid is not None:
+                        self._send(403, {"detail": fake.forbid})
+                        return
                     lease_id = f"lease-{len(fake.leases)}"
                     fake._polls[lease_id] = 0
                     self._send(200, status(lease_id, self._state(lease_id)))

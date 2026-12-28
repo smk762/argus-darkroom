@@ -27,9 +27,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from argus_cortex import settings
 from argus_cortex.gpu import GpuCoordinator, GpuLeaseRefused, GpuLeaseTimeout, coordinator_from_env
 from argus_cortex.gpu_broker import BrokerError
 from argus_cortex.gpu_wire import PRIORITY_CLASSES, PriorityClass
+
+from argus_darkroom import declared
+from argus_darkroom.redact import redact_token
 
 TENANT = "argus-darkroom"
 TARGET_COMFYUI = "comfyui"
@@ -82,9 +86,13 @@ def queues(coordinator: GpuCoordinator) -> bool:
 
 
 def lease_failure(exc: Exception) -> str:
-    """A record's reason for a lease that was not granted."""
+    """A record's reason for a lease that was not granted.
+
+    cortex puts the start of the broker's reply in a :class:`BrokerError`, and the reply may repeat the token.
+    """
+    reason = redact_token(str(exc), settings.get(declared.GPU_BROKER_TOKEN.name))
     if isinstance(exc, GpuLeaseRefused):
-        return f"the GPU broker refused the lease: {exc}"
+        return f"the GPU broker refused the lease: {reason}"
     if isinstance(exc, GpuLeaseTimeout):
-        return f"no GPU lease in time: {exc}"
-    return f"the GPU broker could not be used: {exc}"
+        return f"no GPU lease in time: {reason}"
+    return f"the GPU broker could not be used: {reason}"

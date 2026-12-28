@@ -4,7 +4,7 @@
 #
 # With ARGUS_GPU_BROKER_URL set, darkroom's server registers this with the broker at startup (argus-cortex finds it
 # in the working directory or at /app/gpu-tenant.yaml, where the Docker image ships it). Tokens never go here:
-# ARGUS_GPU_BROKER_TOKEN lives in the host's .env.
+# ARGUS_GPU_BROKER_TOKEN lives in the suite file (/etc/argus/suite.env for a container).
 #
 # VRAM figures are MiB. The broker uses its learned p95 per kind when that is larger, so a heavier checkpoint
 # (Flux) or a larger Ollama model is caught after a few leases.

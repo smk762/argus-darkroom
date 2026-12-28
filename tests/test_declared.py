@@ -20,7 +20,7 @@ OWN_NAMES = [s.name for s in declared.SETTINGS if s.name.startswith(OWN)]
 # Paths inside the container: the image sets them, and a blank from compose would hide the image's value.
 SET_BY_THE_IMAGE = {OWN + name for name in ("MODELS_ROOT", "WORKFLOW", "OUTPUT_ROOT")}
 # Deliberately left to the mounted suite file (see compose.yaml).
-SUITE_FILE_ONLY = {"ARGUS_CURATOR_URL", "ARGUS_CURATOR_API_TOKEN"}
+SUITE_FILE_ONLY = {"ARGUS_CURATOR_URL", "ARGUS_CURATOR_API_TOKEN", "ARGUS_GPU_BROKER_TOKEN"}
 
 
 @pytest.fixture(autouse=True)
