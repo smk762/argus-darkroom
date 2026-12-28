@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 from fake_comfyui import IMAGE_HEADER, PREVIEW_HEADER, FakeComfyUI, event, grey_png
 
@@ -144,6 +146,71 @@ def test_a_progress_callback_that_raises_stops_the_prompt() -> None:
         assert len(fake.interrupted) == 1
         assert fake.interrupts == [{"prompt_id": fake.interrupted[0]}]
         assert fake.history == {}
+
+
+NEVER_ENDS = scripted(lambda pid: event("executing", node="3", prompt_id=pid))
+
+
+def test_history_is_deleted_only_once_an_interrupted_prompt_has_stopped() -> None:
+    # /interrupt returns at once; the prompt stops later, and ComfyUI writes its history entry then.
+    with FakeComfyUI(NEVER_ENDS) as fake:
+        fake.stop_delay = 0.5
+        with pytest.raises(GenerationError, match="did not finish"):
+            client(fake, timeout=0.3).render(GRAPH, "9")
+        time.sleep(0.7)  # past the stop, whether or not render waited for it
+        assert fake.queued == [] and fake.history == {}
+
+
+def test_history_is_deleted_only_once_a_failed_prompt_has_stopped() -> None:
+    # execution_error is sent before the prompt is done, so its entry too is written after the event.
+    script = scripted(
+        lambda pid: event("execution_error", prompt_id=pid, node_type="KSampler", exception_message="OOM")
+    )
+    with FakeComfyUI(script) as fake:
+        fake.stop_delay = 0.5
+        with pytest.raises(GenerationError, match="OOM"):
+            client(fake).render(GRAPH, "9")
+        time.sleep(0.7)
+        assert fake.queued == [] and fake.history == {}
+        assert fake.interrupts == []  # it had ended by itself
+
+
+def test_a_prompt_that_will_not_stop_is_waited_for_only_so_long(monkeypatch) -> None:
+    monkeypatch.setattr(comfyui_module, "SETTLE_TIMEOUT", 0.3)
+    with FakeComfyUI(NEVER_ENDS) as fake:
+        fake.stop_delay = 60
+        started = time.monotonic()
+        with pytest.raises(GenerationError, match="did not finish"):
+            client(fake, timeout=0.2).render(GRAPH, "9")
+        assert time.monotonic() - started < 5
+        assert ("POST", "/history") in fake.calls  # still tried
+
+
+def test_a_prompt_whose_reply_was_lost_is_stopped_and_cleared() -> None:
+    # ComfyUI queued it, but the answer with its id never came.
+    with FakeComfyUI(NEVER_ENDS) as fake:
+        fake.lose_prompt_reply = True
+        with pytest.raises(GenerationError, match="request failed"):
+            client(fake).render(GRAPH, "9")
+        assert len(fake.graphs) == 1
+        assert len(fake.interrupts) == 1
+        assert fake.queued == [] and fake.history == {}
+
+
+def test_a_prompt_whose_reply_was_lost_and_then_finished_is_cleared() -> None:
+    with FakeComfyUI() as fake:
+        fake.lose_prompt_reply = True
+        fake.history["theirs"] = {"prompt": [1, "theirs", {}, {"client_id": "someone-else"}, []]}
+        with pytest.raises(GenerationError, match="request failed"):
+            client(fake).render(GRAPH, "9")
+        assert fake.queued == [] and list(fake.history) == ["theirs"]
+
+
+def test_a_refused_prompt_is_not_looked_for(comfyui) -> None:
+    comfyui.reject_with = {"error": "invalid prompt"}
+    with pytest.raises(GenerationError, match="HTTP 400"):
+        client(comfyui).render(GRAPH, "9")
+    assert comfyui.calls == [("POST", "/prompt")]
 
 
 def test_json_frames_that_are_not_events_are_skipped() -> None:
