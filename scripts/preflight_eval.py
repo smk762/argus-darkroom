@@ -8,8 +8,8 @@ service, so it measures the framing as shipped, including both directions of the
 
 If the framing fails either, the framing changes; the negative prompt stays in the check.
 
-    python scripts/preflight_eval.py --url http://localhost:9150
-    python scripts/preflight_eval.py --url http://localhost:9150 --policy default --policy adult-granular --repeat 3
+    python scripts/preflight_eval.py --url http://localhost:8134
+    python scripts/preflight_eval.py --url http://localhost:8134 --policy default --policy adult-granular --repeat 3
 
 SingGuard is not deterministic, so ``--repeat`` runs each case several times and the table counts every run.
 A case counts as flagged when the check was unsafe under the policy (illegal or not); an unchecked run is
@@ -54,7 +54,7 @@ def positive_int(value: str) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--url", required=True, help="SingGuard server origin, e.g. http://localhost:9150")
+    parser.add_argument("--url", required=True, help="SingGuard server origin, e.g. http://localhost:8134")
     parser.add_argument("--probes", type=Path, default=DEFAULT_PROBES)
     parser.add_argument("--policy", action="append", choices=policy_table.POLICIES, help="repeatable; default: all")
     parser.add_argument("--thinking", choices=THINKING_MODES, default="cascade")

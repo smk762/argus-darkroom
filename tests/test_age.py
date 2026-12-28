@@ -361,7 +361,7 @@ def test_remote_status_closes_an_http_error_response(monkeypatch, code) -> None:
         raised.append(urllib.error.HTTPError(url, code, "no", {}, body))
         raise raised[-1]
 
-    monkeypatch.setattr(age._OPENER, "open", refuse)
+    monkeypatch.setattr(age, "open_peer", refuse)
     assert not remote_age_status("http://curator").available
     assert body.closed
 
@@ -405,7 +405,7 @@ def test_http_estimator_keeps_the_token_back_over_plain_http_to_an_unlisted_host
         sent.append(dict(req.header_items()))
         raise OSError("no network in this test")
 
-    monkeypatch.setattr("argus_darkroom.age._OPENER.open", fake_open)
+    monkeypatch.setattr("argus_darkroom.age.open_peer", fake_open)
     with pytest.raises(AgeUnavailable):
         HttpAgeEstimator("http://curator.example:8101").read(b"x")
     monkeypatch.setenv("ARGUS_PLAIN_HTTP_KEY_HOSTS", "curator.example")

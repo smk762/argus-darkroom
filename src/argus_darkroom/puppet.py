@@ -9,7 +9,8 @@ A pose input is a photo or keypoints. Darkroom asks argus-puppet two things:
 
 Darkroom draws no skeleton itself and loads no pose model: both are puppet's. The URL comes from the settings only
 (``ARGUS_DARKROOM_PUPPET_URL``, then the suite-wide ``ARGUS_PUPPET_URL``), that one host is the only one called, and
-redirects are not followed. Nothing here is written to disk, and no error carries a piece of an answer.
+redirects are not followed. Its answers are read with ``argus_cortex.pose_wire``, the contract puppet writes them to.
+Nothing here is written to disk, and no error carries a piece of an answer.
 """
 
 from __future__ import annotations
@@ -19,11 +20,11 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from argus_cortex.gpu_wire import PriorityClass
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from argus_cortex.pose_wire import PoseAdherence, PoseResult
+from argus_cortex.wire import VersionError
 
 from argus_darkroom.models import (
     MAX_POSE_PEOPLE,
-    POSE_LAYOUT,
     ModelRef,
     PoseAdherenceMatch,
     PoseAdherenceRecord,
@@ -36,55 +37,11 @@ DEADLINE = 180.0  # the whole call, a wait for puppet's GPU lease included
 MAX_POSE_REPLY = 8 * 1024 * 1024  # a PoseResult of 20 people is about 100 KiB
 MAX_ADHERENCE_REPLY = 1024 * 1024  # a PoseAdherence of 20 matches is a few KiB
 MAX_CONTROL_REPLY = 32 * 1024 * 1024  # a skeleton PNG is mostly black: far under this at any size darkroom renders
+OTHER_MAJOR = "argus-puppet answers in a version of its wire contract that this darkroom does not read"
 
 
 class PoseUnavailable(RuntimeError):
     """argus-puppet could not read or draw the pose. The message never holds a piece of its answer."""
-
-
-class _Model(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
-    name: str
-    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-
-
-class _Estimator(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
-    package_version: str | None = None
-    detector: _Model | None = None
-    pose: _Model | None = None
-
-
-class _PoseAnswer(BaseModel):
-    """The part of puppet's ``PoseResult`` darkroom reads. Everything else in it is ignored."""
-
-    model_config = ConfigDict(extra="ignore")
-
-    puppet_version: str | None = None
-    width: int = Field(gt=0)
-    height: int = Field(gt=0)
-    layout: str = POSE_LAYOUT
-    people: list[PosePerson] = Field(default_factory=list)
-    estimator: _Estimator | None = None
-
-
-class _Adherence(BaseModel):
-    """The part of puppet's ``PoseAdherence`` darkroom records."""
-
-    model_config = ConfigDict(extra="ignore")
-
-    adheres: bool
-    threshold: float = Field(ge=0)
-    distance: float | None = Field(default=None, ge=0)
-    mean_distance: float | None = Field(default=None, ge=0)
-    target_people: int = Field(ge=0)
-    output_people: int = Field(ge=0)
-    comparable: int = Field(ge=0)
-    matched: int = Field(ge=0)
-    close: int = Field(ge=0)
-    matches: list[PoseAdherenceMatch] = Field(default_factory=list, max_length=MAX_POSE_PEOPLE)
 
 
 @dataclass(frozen=True)
@@ -145,23 +102,23 @@ class PuppetClient:
         headers = {"X-Argus-Priority": priority} if priority else {}
         body = self._post("/pose?name=pose.png", png, "image/png", MAX_POSE_REPLY, headers)
         try:
-            answer = _PoseAnswer.model_validate(json.loads(body))
-        except (ValueError, ValidationError) as exc:
+            answer = PoseResult.model_validate_json(body)
+        except VersionError as exc:  # a RuntimeError, so pydantic does not wrap it
+            raise PoseUnavailable(OTHER_MAJOR) from exc
+        except ValueError as exc:  # pydantic's ValidationError is one
             raise PoseUnavailable("argus-puppet's answer to /pose is not a pose result") from exc
-        if answer.layout != POSE_LAYOUT:
-            raise PoseUnavailable(f"argus-puppet's keypoints are not in the {POSE_LAYOUT} layout")
         if (answer.width, answer.height) != size:
             raise PoseUnavailable(
                 f"argus-puppet read an image of {answer.width}x{answer.height}, not the {size[0]}x{size[1]} it was sent"
             )
-        found = answer.estimator or _Estimator()
+        found = answer.estimator
         return PoseRead(
-            people=tuple(answer.people),
+            people=tuple(PosePerson(keypoints=p.keypoints, primary=p.primary) for p in answer.people),
             estimator=PoseEstimatorRef(
                 package_version=found.package_version,
                 wire_version=answer.puppet_version,
-                detector=ModelRef(name=found.detector.name, sha256=found.detector.sha256) if found.detector else None,
-                pose=ModelRef(name=found.pose.name, sha256=found.pose.sha256) if found.pose else None,
+                detector=ModelRef(name=found.detector.name, sha256=found.detector.sha256),
+                pose=ModelRef(name=found.pose.name, sha256=found.pose.sha256),
             ),
         )
 
@@ -229,7 +186,14 @@ class PuppetClient:
             request["threshold"] = threshold
         body = self._post("/adherence", json.dumps(request).encode(), "application/json", MAX_ADHERENCE_REPLY, {})
         try:
-            answer = _Adherence.model_validate(json.loads(body))
-        except (ValueError, ValidationError) as exc:
+            answer = PoseAdherence.model_validate_json(body)
+        except VersionError as exc:  # a RuntimeError, so pydantic does not wrap it
+            raise PoseUnavailable(OTHER_MAJOR) from exc
+        except ValueError as exc:
             raise PoseUnavailable("argus-puppet's answer to /adherence is not a pose adherence") from exc
-        return PoseAdherenceRecord(**answer.model_dump(), estimator=found.estimator)
+        if answer.target_people > len(target):  # one match is recorded per person: never more than were sent
+            raise PoseUnavailable(
+                "argus-puppet's answer to /adherence is not a pose adherence for the people it was sent"
+            )
+        # The record keeps the fields it has always had; the rest of the answer is dropped.
+        return PoseAdherenceRecord(**answer.model_dump(exclude={"estimator"}), estimator=found.estimator)

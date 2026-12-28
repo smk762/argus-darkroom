@@ -36,13 +36,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import functools
-import hashlib
 import io
 import json
 import re
 import threading
 import urllib.error
-import urllib.request
 import zipfile
 from collections.abc import AsyncIterator, Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -52,8 +50,10 @@ from typing import Literal
 import structlog
 from argus_cortex.gpu import aregistered
 from argus_cortex.gpu_wire import PriorityClass
+from argus_cortex.hashing import sha256_hex
 from argus_cortex.moderation import NudeNetClient
 from argus_cortex.moderation import policies as policy_table
+from argus_cortex.net import open_peer
 from argus_cortex.server import WriteGuard, constant_refuse, cross_site_refuse
 from argus_cortex.service import DependencyCheck, install_health
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
@@ -86,7 +86,7 @@ def probe(url: str) -> bool:
     if not url:
         return False
     try:
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url, timeout=PROBE_TIMEOUT):
+        with open_peer(url, timeout=PROBE_TIMEOUT):
             pass
     except urllib.error.HTTPError:
         return True
@@ -692,7 +692,7 @@ def create_app(engine: Engine | None = None, settings: Settings | None = None) -
         if found.image is None or found.image.path is None or found.removed_at is not None or not path.is_file():
             raise HTTPException(409, "this record has no stored image")
         data = path.read_bytes()
-        if hashlib.sha256(data).hexdigest() != found.image.sha256:
+        if sha256_hex(data) != found.image.sha256:
             raise HTTPException(409, "the stored image does not match its record")
         return data
 
