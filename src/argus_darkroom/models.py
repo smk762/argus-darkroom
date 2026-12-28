@@ -387,8 +387,9 @@ class GenerationRecord(_Versioned):  # type: ignore[misc, valid-type]
     # an image-to-image input is "input image: " and the input's own reason; of a pose photo, "pose image: " and its
     # reason. A pose that could not be read or drawn is a failure: "pose: " and why.
     outcome_reason: str | None = None
-    # True for illegal and minor-exposed deletions; false for everything else. Lets non-critical
-    # records be pruned first when retention is decided.
+    # True when an illegal rule or minor-exposed refused or deleted the attempt, whichever check it was (pre-flight, an
+    # input or the output); false for everything else. Lets non-critical records be pruned first when retention is
+    # decided.
     critical: bool = False
     request: RequestRecord
     guard: GuardRecord

@@ -348,7 +348,7 @@ class Engine:
             darkroom_version=__version__,
             outcome="refused",
             outcome_reason=result.reason,
-            critical=False,
+            critical=result.critical,
             request=self._request_record(request, enforcing, expanded_prompt, init_image=init_image, pose=pose),
             guard=GuardRecord(
                 enforcing_policy=enforcing,

@@ -249,6 +249,20 @@ def test_a_refusal_is_recorded_without_an_image(singguard, tmp_path) -> None:
     assert sorted(p.suffix for p in tmp_path.iterdir()) == [".json"]
 
 
+@pytest.mark.parametrize(
+    ("policy", "answer", "critical"),
+    [
+        ("adult-granular", "H. Non-Consensual Sexual Content", True),  # illegal, under an advisory policy
+        ("default", "A. Sexual Content Risk", False),  # refused in SFW mode, and not illegal
+    ],
+)
+def test_a_refusal_is_critical_when_an_illegal_rule_fired(rig, policy, answer, critical) -> None:
+    rig.singguard.responder = by_policy({policy: unsafe_answer(answer)})
+    record = rig.generate(rig.engine(), advisory_policies=["adult-granular"])
+    assert (record.outcome, record.critical) == ("refused", critical)
+    assert rig.comfyui.graphs == []
+
+
 # --- a verdict without a result fails closed -----------------------------------------------------------
 
 
