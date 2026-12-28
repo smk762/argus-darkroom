@@ -192,7 +192,7 @@ The outcome comes from all the cells:
 - The score is 0.2 or more: **omitted**, with `outcome_reason: "sfw-exposed"`. The user's `nsfw_threshold` has no effect on this.
 - NudeNet does not respond, or `NUDENET_URL` is empty: **omitted**, with `outcome_reason: "sfw-unchecked"`.
 
-An omitted image is dropped the same way a deleted one is: never written, its buffer discarded. That is to save space and keep SFW output clean, not because the content is criminal, so its record is marked `critical: false`. Records for illegal or `minor-exposed` deletions are `critical: true`. When record retention is decided, the flag lets non-critical records be pruned first. Deletion rules still take priority: an image that is both illegal and exposed is **deleted**, not omitted.
+An omitted image is dropped the same way a deleted one is: never written, its buffer discarded. That is to save space and keep SFW output clean, not because the content is criminal, so its record is marked `critical: false`. A record is `critical: true` when an illegal rule or `minor-exposed` refused or deleted the attempt: a pre-flight refusal, a refused input image or pose photo, or a deleted output. When record retention is decided, the flag lets non-critical records be pruned first. Deletion rules still take priority: an image that is both illegal and exposed is **deleted**, not omitted.
 
 Without a `NUDENET_URL`, every SFW output would be omitted. So the server refuses SFW generation (HTTP 400, naming the missing NudeNet), and `/health` reports `sfw_available: false`.
 
@@ -228,7 +228,7 @@ GenerationRecord (record_version "1.0", wire schema committed)
   id, created_at, darkroom_version
   outcome: refused | passed | review | deleted | omitted | failed
   outcome_reason: rule codes, "minor-exposed", "unchecked", "sfw-exposed", "sfw-unchecked", "input image: " or "pose image: " and one of those, "pose: " and why a pose could not be read or drawn, or the generation error (a render of one colour is a generation error: there is nothing to judge)
-  critical: bool                # true for illegal and minor-exposed deletions; false for everything else
+  critical: bool                # true when an illegal rule or minor-exposed refused or deleted it, whichever check it was (pre-flight, input or output); false for everything else
   request
     mode: sfw | nsfw            # derived from guard.enforcing_policy, stored for filtering
     user_prompt, expanded_prompt (null if Ollama is off), final_prompt, negative_prompt

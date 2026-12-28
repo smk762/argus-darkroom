@@ -41,6 +41,11 @@ class PreflightResult:
     def refused(self) -> bool:
         return self.verdict == "refused"
 
+    @property
+    def critical(self) -> bool:
+        """Refused on an illegal rule, under any policy: a record to keep the longest, like an illegal deletion."""
+        return any(cell.state == "illegal" for cell in self.cells.values())
+
     def payload(self) -> dict:
         """The result as sent to a client (``/preflight`` and the ``preflight`` event)."""
         return {
