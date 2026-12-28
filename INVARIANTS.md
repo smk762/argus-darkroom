@@ -58,3 +58,5 @@ lint catalogue (the CI job of that name, with an empty `.suite-rules-baseline.js
 | A refused or timed-out lease retried like an OOM | `test_gpu::test_a_refused_lease_is_a_failed_record_and_nothing_reaches_comfyui` |
 | The NudeNet detector used to decide (it is recorded, never read) | `test_nudenet_detector::test_the_upstream_320n_image_has_no_health_route_and_records_no_detector`, `::test_a_failing_health_route_costs_only_the_detector` |
 | A workflow action that is not what was pinned: an `smk762/argus-ci` SHA with no release tag signed by the key in `.bolt/argus-ci-release-signers` (or whose signed BLAKE3 tree digest differs), or a third-party SHA whose digest is missing from or differs from `.bolt/pins.lock` | `pins.yml` → `git bolt verify pins` (argus-ci ADR-0013) |
+| A declared secret in a compose service's `environment` or an `env_file`, where `docker inspect` shows it | `test_compose::test_compose_puts_no_declared_secret_in_the_environment` |
+| The GPU broker's token in a record or the SSE stream, when the broker repeats it in a refusal | `test_gpu::test_a_token_the_broker_repeats_is_not_in_the_record_or_the_stream` |
