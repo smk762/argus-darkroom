@@ -351,6 +351,28 @@ def test_a_refusal_from_iris_fails_the_run(rig) -> None:
         assert rig.comfyui.graphs == []
 
 
+# cortex keeps 300 characters of the reply, so the second one is cut inside the token.
+@pytest.mark.parametrize("before", ["bad header: Bearer ", "no. " * 69])
+@pytest.mark.parametrize("expand", [False, True])
+def test_a_token_the_broker_repeats_is_not_in_the_record_or_the_stream(
+    rig, ollama, monkeypatch, before, expand
+) -> None:
+    token = "broker-token-sentinel-9f3a"
+    rig.settings = replace(rig.settings, ollama_url=ollama.url, ollama_model="tiny:1b")
+    with FakeIris() as iris:
+        iris.forbid = before + token
+        monkeypatch.chdir(MANIFEST.parent)
+        monkeypatch.setenv("ARGUS_GPU_BROKER_URL", iris.url)
+        monkeypatch.setenv("ARGUS_GPU_BROKER_TOKEN", token)
+        monkeypatch.setenv("ARGUS_GPU_BROKER_FALLBACK", "none")
+        record = rig.generate(rig.engine(), expand=expand)
+    assert f"Bearer {token}" in iris.auth
+    assert record.outcome == "failed" and "403" in record.outcome_reason
+    assert token[:8] not in record.model_dump_json()
+    assert token[:8] not in repr(rig.events)
+    assert not any(token[:8].encode() in p.read_bytes() for p in rig.out.rglob("*") if p.is_file())
+
+
 # --- registration at startup (argus-cortex 0.15) -------------------------------------------------------------
 
 
