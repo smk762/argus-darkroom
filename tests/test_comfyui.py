@@ -198,12 +198,28 @@ def test_a_prompt_whose_reply_was_lost_is_stopped_and_cleared() -> None:
 
 
 def test_a_prompt_whose_reply_was_lost_and_then_finished_is_cleared() -> None:
-    with FakeComfyUI() as fake:
+    # The /prompt answer never came, but the prompt had already finished into history. Cleanup must drop that
+    # entry (it is the only way to find a lost id) and must leave another client's entry alone.
+    left = {"prompt": [1, "left", {}, {"client_id": "someone-else"}, []]}
+    with FakeComfyUI(scripted()) as fake:
         fake.lose_prompt_reply = True
-        fake.history["left"] = {"prompt": [1, "left", {}, {"client_id": "someone-else"}, []]}
+        fake.history["left"] = left
+        lost: list[str] = []
+
+        class _FinishedNotQueued(list):
+            def append(self, prompt_id: str) -> None:
+                # client(fake) just sent this client_id. Finished: in history, not still queued, or the queue
+                # path would hide whether the history entry itself is cleared.
+                client_id = fake._entries[prompt_id]["prompt"][3]["client_id"]
+                fake.history[prompt_id] = {"prompt": [1, prompt_id, {}, {"client_id": client_id}, []]}
+                lost.append(prompt_id)
+
+        fake.queued = _FinishedNotQueued()
         with pytest.raises(GenerationError, match="request failed"):
             client(fake).render(GRAPH, "9")
-        assert fake.queued == [] and list(fake.history) == ["left"]
+        assert lost and lost[0] not in fake.history
+        assert fake.history == {"left": left}
+        assert fake.queued == []
 
 
 def test_a_refused_prompt_is_not_looked_for(comfyui) -> None:
