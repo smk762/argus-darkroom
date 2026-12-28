@@ -95,7 +95,11 @@ class RecordStore:
         """Remember *base_url*, so a purge after a restart still reaches it."""
         nodes = self.comfyui_nodes()
         if base_url not in nodes:
-            write_atomic(self.root / NODES_FILE, json.dumps([*nodes, base_url]))
+            write_atomic(
+                self.root / NODES_FILE,
+                json.dumps([*nodes, base_url]).encode("utf-8"),
+                tmp_prefix="nodes.",
+            )
 
     def exists(self, record_id: str) -> bool:
         """Whether *record_id* has a record file, readable or not."""
