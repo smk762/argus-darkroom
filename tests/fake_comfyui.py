@@ -1,7 +1,7 @@
 """Fake ComfyUI: the HTTP API on one port and the websocket on another, in the pattern of ``FakeSingGuard``.
 
-It keeps a ``history`` like the real thing (the submitted graph stays in it until deleted), so tests can assert
-that darkroom cleared it. The PNG it returns is a flat grey square, never real content.
+It keeps a ``history`` like the real thing (an entry, with the submitted graph, is written when a prompt stops and stays
+until deleted), so tests can assert that darkroom cleared it. The PNG it returns is a flat grey square, never real content.
 """
 
 from __future__ import annotations
@@ -97,6 +97,10 @@ class FakeComfyUI:
         self.interrupts: list[dict] = []  # every POST /interrupt body
         self.busy_with: str | None = None  # another client's prompt running: ours then wait in queue_pending
         self.queued: list[str] = []  # our prompts not yet finished, deleted or interrupted
+        self.stop_delay = 0.0  # seconds a failed or interrupted prompt takes to stop, as a real one's current node does
+        self.lose_prompt_reply = False  # POST /prompt queues the prompt, then drops the connection without an answer
+        self._entries: dict[str, dict] = {}  # what the history will hold for each prompt
+        self._lock = threading.Lock()
         self._conns: dict[str, object] = {}
         self._registered = threading.Condition()
         fake = self
@@ -124,8 +128,8 @@ class FakeComfyUI:
                     self._send(
                         200,
                         {
-                            "queue_running": [[0, pid, {}, {}, []] for pid in running],
-                            "queue_pending": [[1, pid, {}, {}, []] for pid in pending],
+                            "queue_running": [fake._queue_entry(pid) for pid in running],
+                            "queue_pending": [fake._queue_entry(pid) for pid in pending],
                         },
                     )
                 elif self.path.startswith("/object_info/"):
@@ -155,13 +159,17 @@ class FakeComfyUI:
                         return
                     prompt_id = str(uuid.uuid4())
                     fake.graphs.append(body["prompt"])
-                    fake.queued.append(prompt_id)
-                    fake.history[prompt_id] = {
+                    fake._entries[prompt_id] = {
                         "prompt": [1, prompt_id, body["prompt"], {"client_id": body["client_id"]}, []]
                     }
+                    with fake._lock:
+                        fake.queued.append(prompt_id)
                     threading.Thread(
                         target=fake._run, args=(body["client_id"], prompt_id, body["prompt"]), daemon=True
                     ).start()
+                    if fake.lose_prompt_reply:
+                        self.close_connection = True
+                        return
                     self._send(200, {"prompt_id": prompt_id, "number": 1, "node_errors": {}})
                 elif self.path == "/history":
                     for prompt_id in body.get("delete", []):
@@ -170,8 +178,10 @@ class FakeComfyUI:
                 elif self.path == "/queue":
                     fake.interrupted += body.get("delete", [])
                     # As in ComfyUI, a delete drops pending prompts only; the running one needs /interrupt.
-                    running = fake.queued[:1] if fake.busy_with is None else []
-                    fake.queued = running + [pid for pid in fake.queued if pid not in body.get("delete", []) + running]
+                    with fake._lock:
+                        running = fake.queued[:1] if fake.busy_with is None else []
+                        gone = body.get("delete", []) + running
+                        fake.queued = running + [pid for pid in fake.queued if pid not in gone]
                     self._send(200, {})
                 elif self.path == "/interrupt":
                     fake.interrupts.append(body)
@@ -179,7 +189,7 @@ class FakeComfyUI:
                     # queued and runs later, so a client that only interrupts a queued prompt leaks it.
                     running = fake.queued[:1] if fake.busy_with is None else []
                     if running and body.get("prompt_id") in (None, running[0]):
-                        fake.queued = fake.queued[1:]
+                        fake._stop(running[0])
                     self._send(200, {})
                 else:
                     self._send(404, {})
@@ -207,6 +217,25 @@ class FakeComfyUI:
             threading.Thread(target=self._ws.serve_forever, daemon=True),
         ]
 
+    def _queue_entry(self, prompt_id: str) -> list:
+        entry = self._entries.get(prompt_id)
+        return entry["prompt"] if entry else [0, prompt_id, {}, {}, []]
+
+    def _finish(self, prompt_id: str) -> None:
+        """Take a prompt off the queue and write its history entry, together, as ComfyUI does."""
+        with self._lock:
+            if prompt_id in self.queued:
+                self.queued = [pid for pid in self.queued if pid != prompt_id]
+                if prompt_id in self._entries:
+                    self.history[prompt_id] = self._entries[prompt_id]
+
+    def _stop(self, prompt_id: str) -> None:
+        """A failed or interrupted prompt: done after ``stop_delay``."""
+        if self.stop_delay:
+            threading.Timer(self.stop_delay, self._finish, [prompt_id]).start()
+        else:
+            self._finish(prompt_id)
+
     def _run(self, client_id: str, prompt_id: str, graph: dict) -> None:
         with self._registered:
             self._registered.wait_for(lambda: client_id in self._conns, timeout=5)
@@ -215,7 +244,13 @@ class FakeComfyUI:
             return
         try:
             for message in self.script(self, prompt_id, graph):
+                kind, data = (message.get("type"), message.get("data")) if isinstance(message, dict) else (None, None)
+                ours = isinstance(data, dict) and data.get("prompt_id") == prompt_id
+                if ours and kind == "executing" and data["node"] is None:
+                    self._finish(prompt_id)  # done before it says so
                 conn.send(message if isinstance(message, bytes) else json.dumps(message))
+                if ours and kind in ("execution_error", "execution_interrupted"):
+                    self._stop(prompt_id)  # says so before it is done
         except ConnectionClosed:
             pass
 

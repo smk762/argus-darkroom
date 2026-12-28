@@ -8,7 +8,8 @@ The flow, in the order ComfyUI needs it:
    when the run is done), and binary frames. A frame sent while the ``SaveImageWebsocket`` node is the running
    node is the image: an 8-byte header (event type, format), then the PNG. Latent previews are binary frames too
    and are ignored;
-4. ``POST /history {"delete": [prompt_id]}``, always, so the prompt text does not stay behind in ComfyUI.
+4. ``POST /history {"delete": [prompt_id]}``, always, so the prompt text does not stay behind in ComfyUI. ComfyUI writes
+   the entry when the prompt stops, so after a run that failed or was given up the delete waits for that.
 
 HTTP is stdlib; the websocket is ``websockets``' sync client. Proxy settings in the environment are ignored: the
 image and the prompt go straight to the configured server.
@@ -41,12 +42,19 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 DEFAULT_TIMEOUT = 600.0  # one generation, from submit to image
 HTTP_TIMEOUT = 30.0
 RECV_POLL = 5.0  # how long one websocket read waits before the deadline is re-checked
+# After a failed run: how long to look for a prompt whose id never arrived, and then to wait for it to stop.
+SETTLE_TIMEOUT = 30.0
+SETTLE_POLL = 0.2
 # The events that move a run along or end it. Each is acted on only when it names our prompt.
 _RUN_EVENTS = frozenset({"executing", "progress", "execution_error", "execution_interrupted"})
 
 
 class GenerationError(RuntimeError):
     """The image could not be generated. The message is recorded as the outcome reason."""
+
+
+class _Refused(GenerationError):
+    """ComfyUI answered 4xx: it did not take the request."""
 
 
 Progress = Callable[[int, int], None]  # (step, of)
@@ -99,7 +107,8 @@ class ComfyUIClient:
         except urllib.error.HTTPError as exc:
             detail = exc.read(2000).decode("utf-8", "replace")
             exc.close()
-            raise GenerationError(f"ComfyUI returned HTTP {exc.code} for {method} {path}: {detail}".strip()) from exc
+            kind = _Refused if exc.code < 500 else GenerationError
+            raise kind(f"ComfyUI returned HTTP {exc.code} for {method} {path}: {detail}".strip()) from exc
         except (urllib.error.URLError, HTTPException, TimeoutError, OSError) as exc:
             raise GenerationError(f"ComfyUI request failed: {exc}") from exc
         try:
@@ -195,6 +204,71 @@ class ComfyUIClient:
         except GenerationError as exc:
             logger.warning("comfyui.interrupt_failed", prompt_id=prompt_id, error=str(exc))
 
+    def _queue(self) -> list[list]:
+        """The prompts ComfyUI is running or has pending, each ``[number, id, graph, extra_data, ...]``."""
+        queue = self._request("GET", "/queue")
+        if not isinstance(queue, dict):
+            return []
+        entries = [*(queue.get("queue_running") or []), *(queue.get("queue_pending") or [])]
+        return [e for e in entries if isinstance(e, list) and len(e) > 1]
+
+    def _find_prompt(self, client_id: str) -> str | None:
+        """The id of the prompt sent as *client_id* (one per run), queued, running or finished; ``None`` if ComfyUI has
+        none. For a ``POST /prompt`` whose answer never came: ComfyUI may have taken it all the same.
+
+        ComfyUI can be slow to answer for the same reason the reply was lost, so a failed look is tried again until
+        :data:`SETTLE_TIMEOUT`. One clean miss is not enough: the prompt may be on its way into the queue.
+        """
+        deadline = time.monotonic() + SETTLE_TIMEOUT
+        misses = 0
+        while True:
+            try:
+                for entry in self._queue():
+                    if _client_id({"prompt": entry}) == client_id:
+                        return str(entry[1])
+                # The queue first: a prompt that finishes between the two reads is then in the history.
+                history = self._request("GET", "/history")
+                for prompt_id, entry in history.items() if isinstance(history, dict) else []:
+                    if _client_id(entry) == client_id:
+                        return prompt_id
+                misses += 1
+            except GenerationError as exc:
+                logger.warning("comfyui.find_prompt_failed", client_id=client_id, error=str(exc))
+            if misses > 1 or time.monotonic() >= deadline:
+                return None
+            time.sleep(SETTLE_POLL)
+
+    def _wait_until_stopped(self, prompt_id: str) -> None:
+        """Wait, up to :data:`SETTLE_TIMEOUT`, until *prompt_id* is neither running nor pending.
+
+        ``/interrupt`` only asks: the prompt stops at its next check, and an ``execution_error`` is sent before the
+        prompt is done. ComfyUI writes the history entry as it takes the prompt off the queue, so a delete sent before
+        that removes nothing and the entry appears after it.
+        """
+        deadline = time.monotonic() + SETTLE_TIMEOUT
+        while True:
+            try:
+                if not any(entry[1] == prompt_id for entry in self._queue()):
+                    return
+            except GenerationError as exc:
+                logger.warning("comfyui.wait_failed", prompt_id=prompt_id, error=str(exc))
+                return
+            if time.monotonic() >= deadline:
+                logger.warning("comfyui.still_running", prompt_id=prompt_id, waited_s=SETTLE_TIMEOUT)
+                return
+            time.sleep(SETTLE_POLL)
+
+    def _clean_up(self, prompt_id: str | None, client_id: str, stop: bool) -> None:
+        """Leave nothing of a run that gave no image: *stop* it if it may still be going, then drop its history."""
+        if prompt_id is None:
+            prompt_id = self._find_prompt(client_id)
+            if prompt_id is None:
+                return
+        if stop:
+            self.interrupt(prompt_id)
+        self._wait_until_stopped(prompt_id)
+        self.delete_history(prompt_id)
+
     # -- render -----------------------------------------------------------------------------------------
 
     def render(self, graph: dict, save_node_id: str, on_progress: Progress | None = None) -> RenderResult:
@@ -206,6 +280,9 @@ class ComfyUIClient:
         client_id = CLIENT_PREFIX + secrets.token_hex(8)
         deadline = time.monotonic() + self.timeout
         prompt_id: str | None = None
+        image: bytes | None = None
+        sent = False  # ComfyUI may have the prompt, whether or not it told us the id
+        stop = True  # and may still be running it, with nobody left to take the image
         try:
             with connect(
                 f"{self.ws_url}?clientId={client_id}",
@@ -216,26 +293,25 @@ class ComfyUIClient:
                 ping_interval=None,
                 proxy=None,
             ) as ws:
+                sent = True
                 resp = self._request("POST", "/prompt", {"prompt": graph, "client_id": client_id})
                 prompt_id = self._prompt_id(resp)
                 image = self._read(ws, prompt_id, save_node_id, deadline, on_progress)
+        except _Refused:
+            sent = False
+            raise
         except (WebSocketException, OSError) as exc:
-            if prompt_id is not None:
-                self.interrupt(prompt_id)  # its image can no longer reach us: do not leave it holding the GPU
             raise GenerationError(f"ComfyUI websocket failed: {exc}") from exc
         except GenerationError:
-            if prompt_id is not None and time.monotonic() >= deadline:
-                self.interrupt(prompt_id)
-            raise
-        except BaseException:
-            # Anything else that ends the read early (the caller's on_progress raising, Ctrl-C): nobody is left to
-            # take the image, and with its history deleted below the prompt would hold the GPU unseen.
-            if prompt_id is not None:
-                self.interrupt(prompt_id)
+            # With an id and time left, the run ended by itself (an error event, or no usable image).
+            stop = prompt_id is None or time.monotonic() >= deadline
             raise
         finally:
-            if prompt_id is not None:
-                self.delete_history(prompt_id)
+            # Any other exception (the caller's on_progress raising, Ctrl-C) comes through here too, with stop set.
+            if image is not None and prompt_id is not None:
+                self.delete_history(prompt_id)  # finished: ComfyUI wrote the entry before it said so
+            elif sent:
+                self._clean_up(prompt_id, client_id, stop)
         return RenderResult(image=image, prompt_id=prompt_id)
 
     @staticmethod
