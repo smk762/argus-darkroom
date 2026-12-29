@@ -1069,13 +1069,24 @@ def test_an_address_or_dockers_host_name_needs_no_setting(rig, host) -> None:
     assert client(rig).get("/records", headers={"Host": host}).status_code == 200
 
 
+def test_dockers_host_name_is_answered_but_a_page_on_it_may_not_write(rig) -> None:
+    host = {"Host": "host.docker.internal:8106"}
+    page = host | {"Origin": "http://host.docker.internal:8106"}
+    c = client(rig)
+    assert c.post("/preflight", json=BODY, headers=host).status_code == 200  # argus-mint: a server sends no Origin
+    assert c.post("/preflight", json=BODY, headers=page).status_code == 403
+    named = client(rig, trusted_hosts=("host.docker.internal",))
+    assert named.post("/preflight", json=BODY, headers=page).status_code == 200
+
+
 def test_a_named_host_is_trusted_beside_the_ones_that_always_are(rig, monkeypatch) -> None:
     monkeypatch.setenv("ARGUS_DARKROOM_SINGGUARD_URL", rig.singguard.url)
     monkeypatch.setenv("ARGUS_DARKROOM_TRUSTED_HOSTS", " Darkroom, gpu-box.lan ,")
     hosts = Settings.from_env().trusted_hosts
-    assert hosts == ("host.docker.internal", "Darkroom", "gpu-box.lan")
+    assert hosts == ("Darkroom", "gpu-box.lan")
     c = client(rig, trusted_hosts=hosts)
-    for host in ("darkroom:8106", "gpu-box.lan", "host.docker.internal:8106"):
+    assert c.get("/records", headers={"Host": "host.docker.internal:8106"}).status_code == 200
+    for host in ("darkroom:8106", "gpu-box.lan"):
         assert c.get("/records", headers={"Host": host}).status_code == 200
         # A UI served from the same name may write.
         assert c.post("/preflight", json=BODY, headers={"Host": host, "Origin": f"http://{host}"}).status_code == 200

@@ -66,7 +66,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from argus_darkroom import __version__, gpu
 from argus_darkroom.age import AgeStatus, HttpAgeEstimator, remote_age_status
 from argus_darkroom.comfyui import GenerationError
-from argus_darkroom.config import GUARD_VARIABLES, Settings, Unguarded
+from argus_darkroom.config import DOCKER_HOST, GUARD_VARIABLES, Settings, Unguarded
 from argus_darkroom.engine import Engine
 from argus_darkroom.images import MAX_INPUT_BYTES
 from argus_darkroom.modelfiles import pick_default
@@ -246,7 +246,7 @@ def _guard_requests(app: FastAPI, cfg: Settings | Unguarded) -> None:
         # but spends a SingGuard call. Added before CORS so that CORS stays outermost and a 403 keeps its headers.
         app.add_middleware(WriteGuard, refuse=constant_refuse(READ_ONLY_REFUSAL))
     # Reads too: a page on a DNS name rebound to this machine could otherwise read every record and image.
-    app.add_middleware(HostGuard, trusted_hosts=cfg.trusted_hosts)
+    app.add_middleware(HostGuard, trusted_hosts=(DOCKER_HOST, *cfg.trusted_hosts))
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"] if wildcard else named,
