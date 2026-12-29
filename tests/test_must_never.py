@@ -157,13 +157,52 @@ def test_puppets_replies_are_read_with_cortexs_wire_models() -> None:
     assert imported >= {"PoseResult", "PoseAdherence"}
 
 
+def _direct_url_openers(tree: ast.AST) -> list[str]:
+    """Return AST descriptions of direct URL/socket opener imports or references outside argus_cortex."""
+    banned_modules = {"urllib3", "socket", "requests", "httpx"}
+    banned_urllib = {"urlopen", "build_opener", "OpenerDirector", "install_opener", "URLopener", "FancyURLopener"}
+    banned_attrs = banned_urllib | {"HTTPConnection", "HTTPSConnection"}
+    hits: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.split(".", 1)[0]
+                if root in banned_modules or alias.name == "http.client":
+                    hits.append(f"import {alias.name}")
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            root = node.module.split(".", 1)[0]
+            if root in banned_modules:
+                hits.append(f"from {node.module}")
+            elif node.module == "http.client":
+                for alias in node.names:
+                    if alias.name != "HTTPException":
+                        hits.append(f"from http.client import {alias.name}")
+            elif node.module == "urllib.request":
+                for alias in node.names:
+                    if alias.name == "*" or alias.name in banned_urllib:
+                        hits.append(f"from urllib.request import {alias.name}")
+        elif isinstance(node, ast.Attribute) and node.attr in banned_attrs:
+            hits.append(f".{node.attr}")
+    return hits
+
+
 def test_backends_are_called_through_cortexs_openers() -> None:
-    """No module opens a URL with urllib itself: ``net.open_peer`` and ``net.fetch`` refuse a redirect to another host
-    and ignore the environment's proxies."""
-    own = re.compile(r"\b(urlopen|build_opener|OpenerDirector|install_opener)\(")
+    """No module opens a URL with urllib, http.client, urllib3, socket, requests or httpx itself: ``net.open_peer`` and
+    ``net.fetch`` refuse redirects to another host and ignore the environment's proxies."""
     files = sorted((ROOT / "src").rglob("*.py"))
     assert files
-    assert [f.name for f in files if own.search(f.read_text(encoding="utf-8"))] == []
+    offenders = {f.name: found for f in files if (found := _direct_url_openers(ast.parse(f.read_text(encoding="utf-8"))))}
+    assert offenders == {}
+    # Verify the AST check catches aliased imports, value references, and non-urllib HTTP/socket transports.
+    for bypass in (
+        "from urllib.request import urlopen as _u\n_u('http://x')",
+        "import urllib.request\nfn = urllib.request.urlopen",
+        "import http.client",
+        "from http.client import HTTPConnection",
+        "import urllib3",
+        "import socket",
+    ):
+        assert _direct_url_openers(ast.parse(bypass)), bypass
 
 
 def test_a_backend_that_redirects_is_not_followed() -> None:
