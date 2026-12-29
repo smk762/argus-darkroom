@@ -174,7 +174,7 @@ def test_a_backend_that_redirects_is_not_followed() -> None:
         def do_GET(self) -> None:
             hits.append(self.path)
             self.send_response(302)
-            self.send_header("Location", f"http://localhost:{self.server.server_address[1]}/elsewhere")
+            self.send_header("Location", f"http://127.0.0.1:{self.server.server_address[1]}/elsewhere")
             self.send_header("Content-Length", "0")
             self.end_headers()
 
