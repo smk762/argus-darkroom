@@ -501,3 +501,39 @@ def test_an_unreachable_broker_does_not_stop_the_server_starting(rig, monkeypatc
     monkeypatch.setenv("ARGUS_GPU_BROKER_URL", "http://127.0.0.1:1")
     with TestClient(create_app(rig.engine())) as c:
         assert c.get("/health").status_code == 200
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "http://evil.example:8188",
+        "http://169.254.169.254/latest/meta-data",
+        "http://user:pass@127.0.0.1:8188",
+        "http://127.0.0.1:8188?extra=1",
+    ],
+)
+def test_a_broker_lease_to_an_unlisted_or_malformed_host_is_refused_and_not_persisted(rig, bad_url) -> None:
+    engine = rig.engine(gpu_coordinator=Recording(base_url=bad_url))
+    record = rig.generate(engine)
+    assert record.outcome == "failed"
+    assert "allowlist" in (record.outcome_reason or "")
+    assert RecordStore(rig.out).comfyui_nodes() == []
+    assert bad_url not in engine._comfyui_at
+
+
+def test_a_broker_lease_to_an_explicitly_allowed_host_is_accepted(tmp_path, singguard, nudenet) -> None:
+    with FakeComfyUI() as comfyui, FakeComfyUI() as other:
+        rig = Rig(tmp_path, singguard, comfyui, nudenet)
+        # Configure the primary ComfyUI by a different host name (localhost) so other.url (127.0.0.1) is only
+        # accepted because it is in comfyui_allowed_hosts.
+        rig.settings = replace(
+            rig.settings,
+            comfyui_url=comfyui.url.replace("127.0.0.1", "localhost"),
+            comfyui_allowed_hosts=(other.url,),
+        )
+        engine = rig.engine(gpu_coordinator=Recording(base_url=other.url))
+        engine.comfyui = ComfyUIClient(rig.settings.comfyui_url, ws_url=comfyui.ws_url, timeout=5)
+        record = rig.generate(engine)
+        assert "allowlist" not in (record.outcome_reason or "")
+        assert other.url in engine._comfyui_at
+        assert RecordStore(rig.out).comfyui_nodes() == [other.url]

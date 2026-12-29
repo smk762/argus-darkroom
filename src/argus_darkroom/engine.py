@@ -518,6 +518,8 @@ class Engine:
             try:
                 for url in self.store.comfyui_nodes():
                     if url != self.comfyui.base_url and url not in self._comfyui_at:
+                        if not self._comfyui_url_allowed(url):
+                            raise ValueError("ComfyUI URL is not in the allowlist")
                         self._comfyui_at[url] = self._comfyui_client(url)
             except (OSError, ValueError) as exc:
                 logger.warning("comfyui.nodes_unreadable", error=str(exc))
@@ -531,6 +533,55 @@ class Engine:
     def _comfyui_client(self, base_url: str) -> ComfyUIClient:
         return ComfyUIClient(base_url, timeout=self.comfyui.timeout, http_timeout=self.comfyui.http_timeout)
 
+    def _comfyui_url_allowed(self, base_url: str) -> bool:
+        """Whether *base_url* is an http(s) URL (no credentials, query or fragment) on the configured ComfyUI host or
+        an explicitly allowed ComfyUI host."""
+        from urllib.parse import urlsplit
+
+        parts = urlsplit(base_url)
+        if (
+            parts.scheme not in {"http", "https"}
+            or not parts.hostname
+            or parts.username is not None
+            or parts.password is not None
+            or parts.query
+            or parts.fragment
+        ):
+            return False
+        try:
+            port = parts.port or (443 if parts.scheme == "https" else 80)
+        except ValueError:
+            return False
+        host = parts.hostname.lower()
+        configured = urlsplit(self.comfyui.base_url)
+        if configured.hostname and host == configured.hostname.lower():
+            return True
+        for raw in self.settings.comfyui_allowed_hosts:
+            entry = raw.strip()
+            if not entry:
+                continue
+            if "://" in entry:
+                allowed = urlsplit(entry)
+                if not allowed.hostname or allowed.scheme not in {"http", "https"}:
+                    continue
+                try:
+                    allowed_port = allowed.port or (443 if allowed.scheme == "https" else 80)
+                except ValueError:
+                    continue
+                if allowed.scheme == parts.scheme and allowed.hostname.lower() == host and allowed_port == port:
+                    return True
+            else:
+                allowed = urlsplit(f"http://{entry}")
+                if not allowed.hostname:
+                    continue
+                try:
+                    allowed_port = allowed.port
+                except ValueError:
+                    continue
+                if allowed.hostname.lower() == host and (allowed_port is None or allowed_port == port):
+                    return True
+        return False
+
     def _comfyui_for(self, base_url: str | None) -> ComfyUIClient:
         """The ComfyUI at the URL a lease named; the configured one when it named none."""
         if not base_url:
@@ -540,6 +591,8 @@ class Engine:
             if key == self.comfyui.base_url:
                 self._save_comfyui_node(key)  # the setting may name another ComfyUI by the time of a purge
                 return self.comfyui
+            if not self._comfyui_url_allowed(key):
+                raise GenerationError("the GPU broker named an unusable ComfyUI URL: host is not in the allowlist")
             client = self._comfyui_at.get(key)
             if client is None:
                 try:

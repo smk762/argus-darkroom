@@ -103,6 +103,14 @@ COMFYUI_URL = _own(
     example="http://host.docker.internal:8188",
     section=_BACKENDS,
 )
+COMFYUI_ALLOWED_HOSTS = _own(
+    "COMFYUI_ALLOWED_HOSTS",
+    "Extra ComfyUI hosts (host, host:port or http(s)://host[:port], comma separated) that a GPU broker lease may\n"
+    "send renders to, in addition to the configured COMFYUI_URL's host. Any other lease URL is refused and not\n"
+    "persisted.",
+    example="gpu-node-2.lan:8188,http://10.0.0.12:8188",
+    section=_BACKENDS,
+)
 OLLAMA_URL = _own(
     "OLLAMA_URL",
     "Prompt expansion: needs a URL (unset: ARGUS_OLLAMA_URL) and a model.",
@@ -264,6 +272,7 @@ SETTINGS = (
     AGE_URL,
     MINOR_EXPOSED,
     COMFYUI_URL,
+    COMFYUI_ALLOWED_HOSTS,
     OLLAMA_URL,
     OLLAMA_MODEL,
     PUPPET_URL,
