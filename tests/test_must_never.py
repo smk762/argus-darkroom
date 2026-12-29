@@ -191,7 +191,9 @@ def test_backends_are_called_through_cortexs_openers() -> None:
     ``net.fetch`` refuse redirects to another host and ignore the environment's proxies."""
     files = sorted((ROOT / "src").rglob("*.py"))
     assert files
-    offenders = {f.name: found for f in files if (found := _direct_url_openers(ast.parse(f.read_text(encoding="utf-8"))))}
+    offenders = {
+        f.name: found for f in files if (found := _direct_url_openers(ast.parse(f.read_text(encoding="utf-8"))))
+    }
     assert offenders == {}
     # Verify the AST check catches aliased imports, value references, and non-urllib HTTP/socket transports.
     for bypass in (
