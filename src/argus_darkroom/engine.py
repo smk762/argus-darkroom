@@ -518,8 +518,6 @@ class Engine:
             try:
                 for url in self.store.comfyui_nodes():
                     if url != self.comfyui.base_url and url not in self._comfyui_at:
-                        if not self._comfyui_url_allowed(url):
-                            raise ValueError("ComfyUI URL is not in the allowlist")
                         self._comfyui_at[url] = self._comfyui_client(url)
             except (OSError, ValueError) as exc:
                 logger.warning("comfyui.nodes_unreadable", error=str(exc))
@@ -540,7 +538,9 @@ class Engine:
 
         parts = urlsplit(base_url)
         if (
-            parts.scheme not in {"http", "https"}
+            "?" in base_url
+            or "#" in base_url
+            or parts.scheme not in {"http", "https"}
             or not parts.hostname
             or parts.username is not None
             or parts.password is not None
@@ -554,8 +554,10 @@ class Engine:
             return False
         host = parts.hostname.lower()
         configured = urlsplit(self.comfyui.base_url)
-        if configured.hostname and host == configured.hostname.lower():
-            return True
+        if configured.hostname and configured.scheme in {"http", "https"}:
+            configured_port = configured.port or (443 if configured.scheme == "https" else 80)
+            if configured.scheme == parts.scheme and configured.hostname.lower() == host and configured_port == port:
+                return True
         for raw in self.settings.comfyui_allowed_hosts:
             entry = raw.strip()
             if not entry:
