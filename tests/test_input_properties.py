@@ -10,17 +10,14 @@ from __future__ import annotations
 
 import math
 import string
-import time
-from unittest import mock
 
 import pytest
+from argus_cortex.moderation.age import parse_age_payload
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from argus_darkroom import httpread
-from argus_darkroom.age import AgeUnavailable, _reading_from_payload
+from argus_darkroom.age import AgeUnavailable, _record
 from argus_darkroom.expansion import MAX_CHARS, clean
-from argus_darkroom.httpread import read_capped
 from argus_darkroom.models import AgeRecord
 from argus_darkroom.prompt import NO_NEGATIVE, assemble_prompt, frame
 from argus_darkroom.store import valid_id
@@ -56,6 +53,10 @@ good_boxes = st.lists(st.one_of(st.integers(0, 2000), st.floats(0, 2000)), min_s
 # Mostly what curator sends, with anything else in any slot now and then.
 years_slot = st.one_of(good_years, good_years, scalars)
 box_slot = st.one_of(good_boxes, good_boxes, st.lists(scalars, max_size=5), scalars)
+
+
+def _reading_from_payload(payload: object) -> AgeRecord:
+    return _record(parse_age_payload(payload, require_bbox=True))
 
 
 def _item(keys: dict[str, st.SearchStrategy]) -> st.SearchStrategy:
@@ -104,7 +105,11 @@ def test_an_age_reply_is_read_whole_or_refused(payload: object) -> None:
         return  # the check is unavailable for this image; anything else raised is a failure
     assert isinstance(reading, AgeRecord) and reading.source == "mivolo"
     assert isinstance(payload, dict)
-    assert payload.get("people_check") == "ok" and isinstance(payload.get("people"), list)
+    assert (
+        payload.get("source") == "mivolo"
+        and payload.get("people_check") == "ok"
+        and isinstance(payload.get("people"), list)
+    )
 
     for face in reading.faces:
         assert math.isfinite(face.age_estimate_years) and face.age_estimate_years >= 0
@@ -152,7 +157,7 @@ def test_a_face_or_unmatched_person_with_no_estimate_makes_the_check_unavailable
     faces, people = list(faces), list(people)
     target = faces if as_face else people
     target.insert(data.draw(st.integers(0, len(target))) if data is not None else 0, bad)
-    payload = {"faces": faces, "people": people, "people_check": "ok"}
+    payload = {"faces": faces, "people": people, "people_check": "ok", "source": "mivolo"}
     with pytest.raises(AgeUnavailable):
         _reading_from_payload(payload)
 
@@ -164,6 +169,7 @@ def test_a_well_formed_age_reply_is_read_in_full(faces: list, bodies: list) -> N
         "people": [{"age_estimate_years": y, "bbox": b, "face_index": None} for y, b in bodies]
         + [{"bbox": b, "face_index": i} for i, (_, b) in enumerate(faces)],
         "people_check": "ok",
+        "source": "mivolo",
     }
     reading = _reading_from_payload(payload)
     assert [f.age_estimate_years for f in reading.faces] == [float(y) for y, _ in [*faces, *bodies]]
@@ -247,105 +253,6 @@ def test_a_cleaned_expansion_is_one_trimmed_line_within_the_limit(text: str) -> 
     assert not cleaned.endswith(",")
     # Only folding, trimming and cutting: what is left is part of the reply's own words.
     assert cleaned in " ".join(text.split())
-
-
-# ── capped reads ────────────────────────────────────────────────────────────
-
-
-class Reader:
-    """A body that hands out at most what is asked for, in the chunk sizes it was given (then whatever is asked)."""
-
-    def __init__(self, body: bytes, sizes: list[int]) -> None:
-        self.body, self.sizes, self.at, self.calls, self.asked = body, list(sizes), 0, 0, []
-
-    def read1(self, n: int = -1, /) -> bytes:
-        self.calls += 1
-        self.asked.append(n)
-        assert n > 0  # read1(0) reads nothing, and a negative size reads without a bound
-        size = min(n, self.sizes.pop(0)) if self.sizes else n
-        chunk = self.body[self.at : self.at + size]
-        self.at += len(chunk)
-        return chunk
-
-
-class Clock:
-    """``time.monotonic`` that moves one second on every look."""
-
-    def __init__(self) -> None:
-        self.now = 0.0
-
-    def monotonic(self) -> float:
-        self.now += 1.0
-        return self.now
-
-
-bodies = st.binary(max_size=300)
-chunk_sizes = st.lists(st.integers(1, 64), max_size=40)
-limits = st.integers(0, 320)
-
-
-@given(bodies, chunk_sizes, limits)
-@example(b"abc", [1, 1, 1], 2)
-@example(b"abc", [], 3)
-@example(b"", [], 0)
-def test_a_capped_read_is_a_prefix_within_the_cap(body: bytes, sizes: list[int], limit: int) -> None:
-    reader = Reader(body, sizes)
-    got = read_capped(reader, limit, deadline=math.inf)
-    assert body.startswith(got)
-    assert len(got) <= limit + 1
-    assert len(got) == min(len(body), limit + 1)  # all of a body that fits; one byte more than the cap says "too long"
-    if len(body) <= limit:
-        assert got == body
-    assert reader.at == len(got)  # nothing was taken from the body and then thrown away
-    assert all(n <= limit + 1 for n in reader.asked)
-
-
-@given(bodies, chunk_sizes, limits, st.integers(0, 45))
-@example(b"abc", [1, 1, 1], 5, 3)
-@example(b"abc", [1, 1, 1], 5, 4)
-@example(b"", [], 0, 0)
-def test_a_capped_read_stops_at_its_deadline(body: bytes, sizes: list[int], limit: int, reads_allowed: int) -> None:
-    # The clock reads 1, 2, 3, … and the deadline is just after the look before read number ``reads_allowed + 1``.
-    unhurried = Reader(body, sizes)
-    whole = read_capped(unhurried, limit, deadline=math.inf)
-    reader = Reader(body, sizes)
-    with mock.patch.object(httpread, "time", Clock()):
-        if unhurried.calls <= reads_allowed:
-            assert read_capped(reader, limit, deadline=reads_allowed + 1.0) == whole
-        else:
-            with pytest.raises(TimeoutError):
-                read_capped(reader, limit, deadline=reads_allowed + 1.0)
-            assert reader.calls == reads_allowed  # not one read after the deadline passed
-
-
-@given(bodies, chunk_sizes, limits, st.floats(-1e6, 0))
-def test_a_deadline_already_passed_reads_nothing(body: bytes, sizes: list[int], limit: int, ago: float) -> None:
-    reader = Reader(body, sizes)
-    with mock.patch.object(httpread, "time", Clock()), pytest.raises(TimeoutError):
-        read_capped(reader, limit, deadline=ago)
-    assert reader.calls == 0
-
-
-def test_a_stalled_read_cannot_outrun_the_deadline() -> None:
-    """A read1 that blocks is cut off by the time still left, not after it returns."""
-
-    class Stall:
-        def __init__(self) -> None:
-            self.limit: float | None = None
-
-        def settimeout(self, seconds: float) -> None:
-            self.limit = seconds
-
-        def read1(self, n: int = -1) -> bytes:
-            if self.limit is None or self.limit > 0.2:
-                time.sleep(0.5)
-                return b"x"
-            raise TimeoutError("socket")
-
-    started = time.monotonic()
-    with pytest.raises(TimeoutError, match="deadline"):
-        read_capped(Stall(), 100, started + 0.05)
-    assert time.monotonic() - started < 0.3
 
 
 # ── record ids ──────────────────────────────────────────────────────────────

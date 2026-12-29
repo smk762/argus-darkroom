@@ -94,7 +94,7 @@ def test_a_slow_drip_answer_stops_at_the_deadline() -> None:
     # Every byte comes well inside the socket timeout, so only a total deadline stops the read.
     with FakeOllama(drip=0.05) as slow:
         started = time.monotonic()
-        with pytest.raises(ExpansionError, match="deadline"):
+        with pytest.raises(ExpansionError, match="took longer than"):
             OllamaExpander(slow.url, "m", timeout=0.5).expand("a cat")
         assert time.monotonic() - started < 2.0
 

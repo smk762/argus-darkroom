@@ -9,16 +9,15 @@ of the system prompt, so an expansion can be traced to what produced it.
 from __future__ import annotations
 
 import json
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from http.client import HTTPException
 
 from argus_cortex.hashing import sha256_hex
+from argus_cortex.limits import TooLarge, read_response
 from argus_cortex.net import UrlRefused, open_peer
 
-from argus_darkroom.httpread import read_capped
 from argus_darkroom.models import Expansion
 
 SYSTEM_PROMPT = (
@@ -86,10 +85,10 @@ class OllamaExpander:
         try:
             with open_peer(req, timeout=self.timeout) as resp:
                 # From the headers: an answer that has arrived is read, and only a slow body is cut off.
-                raw = read_capped(resp, MAX_BODY_BYTES, time.monotonic() + self.timeout)
-            if len(raw) > MAX_BODY_BYTES:
-                raise ExpansionError(f"Ollama answered with more than {MAX_BODY_BYTES} bytes")
+                raw = read_response(resp, MAX_BODY_BYTES, deadline=self.timeout)
             payload = json.loads(raw)
+        except TooLarge as exc:
+            raise ExpansionError(f"Ollama answered with more than {MAX_BODY_BYTES} bytes") from exc
         except UrlRefused as exc:  # its text is not repeated: the URL may hold a credential
             raise ExpansionError("the Ollama URL is not a plain http(s) URL") from exc
         except urllib.error.HTTPError as exc:

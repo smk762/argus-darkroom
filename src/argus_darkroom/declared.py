@@ -188,7 +188,8 @@ TRUSTED_HOSTS = _own(
     "TRUSTED_HOSTS",
     "DNS names callers reach darkroom by, comma separated, without a port: a LAN host name, a reverse proxy's name, the\n"
     "container's name on a shared Docker network. IP addresses, localhost and host.docker.internal always work. A\n"
-    "request under any other name gets a 403, so that a web page cannot read darkroom through a name it controls.",
+    "request under any other name gets a 403, so that a web page cannot read darkroom through a name it controls. A page\n"
+    "served from darkroom's own address under a listed name may also write: list only names you control.",
     example="darkroom,gpu-box.lan",
     section=_SERVER,
 )
