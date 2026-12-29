@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 
 import typer
+from argus_cortex.server import DEFAULT_BIND
 from typer import Argument, Option
 
 from argus_darkroom import __version__, declared, gpu
@@ -191,7 +192,7 @@ def generate(
 @app.command()
 def serve(
     port: int = Option(8106, "--port", "-p", help="Port to listen on"),
-    host: str = Option("127.0.0.1", "--host", help="Host to bind to (localhost by default: not for public hosting)"),
+    host: str = Option(DEFAULT_BIND, "--host", help="Host to bind to (localhost by default: not for public hosting)"),
     output_root: Path | None = Option(
         None, "--output-root", help=f"Where records and images go ({declared.OUTPUT_ROOT.name})"
     ),

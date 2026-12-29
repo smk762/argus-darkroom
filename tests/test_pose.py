@@ -423,6 +423,33 @@ def test_an_answer_that_is_not_a_pose_result_fails(rig, answer) -> None:
     assert rig.puppet.calls == ["POST /pose"]
 
 
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"puppet_version": "2.0"}, "version of its wire contract"),  # a major this build does not read
+        ({"estimator": None}, "not a pose result"),  # nothing to record the keypoints against
+        ({"people": [fake_person()], "primary": 0}, "not a pose result"),  # nobody is flagged as the primary it names
+        ({"people": [fake_person() | {"keypoints": [[1.0, 2.0, 1.5]] * 133}], "primary": None}, "not a pose result"),
+    ],
+)
+def test_a_pose_result_that_breaks_puppets_contract_is_refused(rig, change, reason) -> None:
+    ref = {"name": "m", "sha256": "a" * 64, "license": "Apache-2.0", "bytes": 1}
+    good = {
+        "puppet_version": "1.4", "image": "pose.png", "image_sha256": "c" * 64, "width": 40, "height": 56,
+        "people": [fake_person(primary=True)], "primary": 0,
+        "estimator": {"name": "topdown", "detector": ref, "pose": ref, "provider": "CPUExecutionProvider",
+                      "package_version": "0.6.0", "det_threshold": 0.5, "nms_iou": 0.45},
+    }  # fmt: skip
+    rig.puppet.pose_answer = good
+    assert rig.generate(rig.engine(), pose=pose()).outcome == "passed"
+    rig.puppet.calls.clear()
+    before = len(rig.comfyui.graphs)
+    rig.puppet.pose_answer = good | change
+    record = rig.generate(rig.engine(), pose=pose())
+    assert record.outcome == "failed" and reason in record.outcome_reason
+    assert rig.puppet.calls == ["POST /pose"] and len(rig.comfyui.graphs) == before
+
+
 def test_keypoints_from_another_frame_are_refused(rig) -> None:
     rig.puppet.frame = (80, 112)  # puppet says it read an image of another size: its keypoints would not fit
     record = rig.generate(rig.engine(), pose=pose())
@@ -678,9 +705,9 @@ def test_a_released_image_is_checked_against_the_pose_it_was_asked_for(rig) -> N
 
 def test_a_pose_that_was_not_held_is_recorded_and_changes_no_outcome(rig) -> None:
     rig.puppet.adherence_answer = {
-        "adheres": False, "threshold": 0.25, "target_people": 1, "output_people": 1, "comparable": 1, "matched": 1,
+        "puppet_version": "1.4", "adheres": False, "threshold": 0.25, "primary_only": False, "target_people": 1, "output_people": 1, "comparable": 1, "matched": 1,
         "close": 0, "distance": 0.41, "mean_distance": 0.41,
-        "matches": [{"target": 0, "output": 0, "distance": 0.41, "mirrored_distance": 0.02, "close": False,
+        "matches": [{"target": 0, "output": 0, "distance": 0.41, "mirrored_distance": 0.02, "shared_joints": 17, "close": False,
                      "mirrored": True}],
     }  # fmt: skip
     record = rig.generate(rig.engine(), pose=keypoints_pose())
@@ -739,6 +766,27 @@ def test_an_answer_that_is_not_an_adherence_is_noted(rig, answer) -> None:
     record = rig.generate(rig.engine(), pose=keypoints_pose())
     assert record.outcome == "passed" and record.pose_adherence.adheres is None
     assert "not a pose adherence" in record.pose_adherence.error and "perhaps" not in record.pose_adherence.error
+
+
+def test_an_adherence_in_another_major_is_noted(rig) -> None:
+    rig.puppet.adherence_answer = {"puppet_version": "2.0"} | dict(
+        adheres=False, threshold=0.25, primary_only=False, target_people=0, output_people=1, comparable=0, matched=0,
+        close=0,
+    )  # fmt: skip
+    record = rig.generate(rig.engine(), pose=keypoints_pose())
+    assert record.outcome == "passed" and "version of its wire contract" in record.pose_adherence.error
+
+
+def test_an_adherence_for_more_people_than_were_sent_is_noted(rig) -> None:
+    match = {"output": None, "close": False, "unusable_reason": "too_few_joints"}
+    rig.puppet.adherence_answer = {
+        "puppet_version": "1.4", "adheres": False, "threshold": 0.25, "primary_only": False, "target_people": 2,
+        "output_people": 1, "comparable": 0, "matched": 0, "close": 0,
+        "matches": [match | {"target": 0}, match | {"target": 1}],
+    }  # fmt: skip
+    record = rig.generate(rig.engine(), pose=keypoints_pose())
+    assert record.outcome == "passed" and record.pose_adherence.adheres is None
+    assert "the people it was sent" in record.pose_adherence.error
 
 
 def test_an_output_with_nobody_in_it_does_not_adhere_and_is_not_compared(rig) -> None:

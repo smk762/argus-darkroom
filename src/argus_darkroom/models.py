@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from argus_cortex.moderation import GuardResult
+from argus_cortex.pose_wire import NUM_KEYPOINTS, POSE_LAYOUT
 from argus_cortex.wire import make_versioned_base, render_schema
 from pydantic import BaseModel, Field, FiniteFloat
 
@@ -31,8 +32,7 @@ CellState = Literal["safe", "flagged", "illegal", "unchecked"]
 # How the minor-exposed rule places exposure: anywhere in the frame, or by box overlap (ARGUS_DARKROOM_MINOR_EXPOSED).
 MinorExposedRule = Literal["frame", "overlap"]
 # The keypoint layout argus-puppet reports: COCO-WholeBody, 133 points (body, feet, face, hands).
-POSE_LAYOUT = "coco_wholebody_133"
-POSE_KEYPOINTS = 133
+POSE_KEYPOINTS = NUM_KEYPOINTS
 # The most people of a pose photo that are drawn and recorded: argus-puppet's own default cap per image.
 MAX_POSE_PEOPLE = 20
 

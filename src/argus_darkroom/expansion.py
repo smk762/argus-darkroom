@@ -8,13 +8,15 @@ of the system prompt, so an expansion can be traced to what produced it.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from http.client import HTTPException
+
+from argus_cortex.hashing import sha256_hex
+from argus_cortex.net import UrlRefused, open_peer
 
 from argus_darkroom.httpread import read_capped
 from argus_darkroom.models import Expansion
@@ -25,12 +27,11 @@ SYSTEM_PROMPT = (
     "Keep the user's subject and intent. Do not add people, nudity, or sexual, violent or illegal content that the "
     "user did not ask for. Do not explain, apologise, refuse or comment. Reply with the prompt only."
 )
-SYSTEM_PROMPT_SHA256 = hashlib.sha256(SYSTEM_PROMPT.encode()).hexdigest()
+SYSTEM_PROMPT_SHA256 = sha256_hex(SYSTEM_PROMPT.encode())
 
 MAX_CHARS = 1500  # a runaway model must not make the final prompt unboundedly long
 MAX_BODY_BYTES = 1 << 20  # a chat answer of 400 tokens is a few kB; a larger body is not read into memory
 DEFAULT_TIMEOUT = 120.0
-_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 _QUOTES = "\"'`“”‘’"
 
 
@@ -83,12 +84,14 @@ class OllamaExpander:
             url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}, method="POST"
         )
         try:
-            with _OPENER.open(req, timeout=self.timeout) as resp:
+            with open_peer(req, timeout=self.timeout) as resp:
                 # From the headers: an answer that has arrived is read, and only a slow body is cut off.
                 raw = read_capped(resp, MAX_BODY_BYTES, time.monotonic() + self.timeout)
             if len(raw) > MAX_BODY_BYTES:
                 raise ExpansionError(f"Ollama answered with more than {MAX_BODY_BYTES} bytes")
             payload = json.loads(raw)
+        except UrlRefused as exc:  # its text is not repeated: the URL may hold a credential
+            raise ExpansionError("the Ollama URL is not a plain http(s) URL") from exc
         except urllib.error.HTTPError as exc:
             exc.close()
             raise ExpansionError(f"Ollama returned HTTP {exc.code}") from exc

@@ -25,15 +25,31 @@ record with the broker's reason. Nothing retries them.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
+from argus_cortex import gpu as cortex_gpu
 from argus_cortex import settings
-from argus_cortex.gpu import GpuCoordinator, GpuLeaseRefused, GpuLeaseTimeout, coordinator_from_env
-from argus_cortex.gpu_broker import BrokerError
+from argus_cortex.gpu import LEASE_ERRORS, Footprint, GpuCoordinator, coordinator_from_env
 from argus_cortex.gpu_wire import PRIORITY_CLASSES, PriorityClass
 
 from argus_darkroom import declared
 from argus_darkroom.redact import redact_token
+
+__all__ = [
+    "DEFAULT_PRIORITY",
+    "DEPTH",
+    "EXPAND",
+    "GENERATE",
+    "LEASE_ERRORS",
+    "MAX_IN_FLIGHT",
+    "PRIORITY_HEADER",
+    "TARGET_COMFYUI",
+    "TENANT",
+    "Footprint",
+    "default_coordinator",
+    "lease_failure",
+    "ollama_target",
+    "parse_priority",
+    "queues",
+]
 
 TENANT = "argus-darkroom"
 TARGET_COMFYUI = "comfyui"
@@ -44,19 +60,13 @@ _CLAMP: dict[str, PriorityClass] = {"realtime": "interactive"}
 # Generations allowed in flight at once when the broker queues them. Past this a new one is still a 409.
 MAX_IN_FLIGHT = 8
 
-LEASE_ERRORS: tuple[type[Exception], ...] = (GpuLeaseRefused, GpuLeaseTimeout, BrokerError)
-
-
-@dataclass(frozen=True)
-class Footprint:
-    kind: str
-    vram_mb: int  # the whole footprint: weights plus working set
-    model_mb: int  # the weights the service keeps loaded after the lease
-
-
-GENERATE = Footprint("generate", vram_mb=9000, model_mb=6500)  # an SDXL checkpoint in ComfyUI, and its latents
-DEPTH = Footprint("depth", vram_mb=1500, model_mb=500)  # Depth Anything V2 Small
-EXPAND = Footprint("expand", vram_mb=6000, model_mb=5200)  # an 8B model in Ollama, and its KV cache
+# Darkroom cannot stop a render part way, so nothing here is preemptible (gpu-tenant.yaml says the same).
+# An SDXL checkpoint in ComfyUI, and its latents.
+GENERATE = Footprint("generate", vram_mb=9000, model_mb=6500, preemptible=False)
+# Depth Anything V2 Small.
+DEPTH = Footprint("depth", vram_mb=1500, model_mb=500, preemptible=False)
+# An 8B model in Ollama, and its KV cache.
+EXPAND = Footprint("expand", vram_mb=6000, model_mb=5200, preemptible=False)
 
 
 def ollama_target(model: str) -> str:
@@ -86,13 +96,8 @@ def queues(coordinator: GpuCoordinator) -> bool:
 
 
 def lease_failure(exc: Exception) -> str:
-    """A record's reason for a lease that was not granted.
+    """cortex's message for a lease that was not granted, without the broker's token.
 
     cortex puts the start of the broker's reply in a :class:`BrokerError`, and the reply may repeat the token.
     """
-    reason = redact_token(str(exc), settings.get(declared.GPU_BROKER_TOKEN.name))
-    if isinstance(exc, GpuLeaseRefused):
-        return f"the GPU broker refused the lease: {reason}"
-    if isinstance(exc, GpuLeaseTimeout):
-        return f"no GPU lease in time: {reason}"
-    return f"the GPU broker could not be used: {reason}"
+    return redact_token(cortex_gpu.lease_failure(exc), settings.get(declared.GPU_BROKER_TOKEN.name))

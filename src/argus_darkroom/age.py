@@ -28,6 +28,7 @@ from http.client import HTTPException
 from typing import Protocol
 
 import structlog
+from argus_cortex.net import open_peer
 from argus_cortex.peers import peer_auth_headers
 
 from argus_darkroom.httpread import read_capped
@@ -75,9 +76,6 @@ class AgeStatus:
     reason: str | None = None  # why not, for /health
 
 
-_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-
-
 def remote_age_status(base_url: str) -> AgeStatus:
     """Whether curator's ``POST /faces`` can run: ``GET /health`` reports ``faces`` or ``mivolo``.
 
@@ -86,7 +84,7 @@ def remote_age_status(base_url: str) -> AgeStatus:
     """
     url = base_url.rstrip("/") + "/health?checks=0"
     try:
-        with _OPENER.open(url, timeout=PROBE_TIMEOUT) as resp:
+        with open_peer(url, timeout=PROBE_TIMEOUT) as resp:
             # From the headers: an answer that has arrived is read, and only a slow body is cut off.
             raw = read_capped(resp, MAX_BODY_BYTES, time.monotonic() + PROBE_TIMEOUT)
     except urllib.error.HTTPError as exc:
@@ -141,7 +139,7 @@ class HttpAgeEstimator:
             headers={"Content-Type": "application/octet-stream", **peer_auth_headers("curator", self.url)},
         )
         try:
-            with _OPENER.open(req, timeout=self.timeout) as resp:
+            with open_peer(req, timeout=self.timeout) as resp:
                 # From the headers: an answer that has arrived is read, and only a slow body is cut off.
                 raw = read_capped(resp, MAX_BODY_BYTES, time.monotonic() + self.timeout)
             if len(raw) > MAX_BODY_BYTES:

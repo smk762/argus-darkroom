@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import threading
 from dataclasses import replace
 from pathlib import Path
@@ -18,6 +19,7 @@ from test_server import BODY, generate, stream_events
 from argus_darkroom import gpu
 from argus_darkroom.comfyui import CLIENT_PREFIX, ComfyUIClient
 from argus_darkroom.server.app import create_app
+from argus_darkroom.store import NODES_FILE, RecordStore
 
 MANIFEST = Path(__file__).resolve().parent.parent / "gpu-tenant.yaml"
 
@@ -75,7 +77,7 @@ def test_the_manifest_validates_and_matches_the_lease_figures() -> None:
         kind = manifest.kind_for(footprint.kind)
         assert kind is not None, footprint.kind
         assert (kind.vram_mb, kind.model_mb) == (footprint.vram_mb, footprint.model_mb)
-        assert kind.preemptible is False  # a render cannot stop part way
+        assert kind.preemptible is footprint.preemptible is False  # a render cannot stop part way
         if target:
             assert kind.target == target
     assert manifest.kind_for("expand").target.startswith("ollama:")
@@ -343,6 +345,35 @@ def test_purge_clears_a_node_another_process_used_since_the_server_started(tmp_p
         other.history["left"] = {"prompt": [1, "left", {}, {"client_id": CLIENT_PREFIX + "x"}, []]}
         assert server.post("/purge", json={"confirm": "purge"}).json()["comfyui_history"] == 1
         assert other.history == {}
+
+
+def test_a_lease_named_comfyui_is_persisted_as_bytes(rig, monkeypatch) -> None:
+    """A GPU lease's ComfyUI URL is written as UTF-8 bytes, so a restart can still purge that node."""
+    from argus_cortex.fs import write_atomic
+
+    from argus_darkroom import store as store_mod
+
+    seen: list[tuple[object, str | None]] = []
+
+    def spy(path, data, **kw):
+        if getattr(path, "name", None) == NODES_FILE:
+            seen.append((data, kw.get("tmp_prefix")))
+        return write_atomic(path, data, **kw)
+
+    monkeypatch.setattr(store_mod, "write_atomic", spy)
+    url = rig.comfyui.url
+    # A trailing slash is what a broker may hand back; the engine strips it before remembering the node.
+    record = rig.generate(rig.engine(gpu_coordinator=Recording(base_url=url + "/")))
+    assert record.outcome == "passed"
+    assert len(seen) == 1
+    data, prefix = seen[0]
+    assert isinstance(data, bytes)
+    assert prefix == "nodes."
+    assert json.loads(data.decode("utf-8")) == [url]
+    # What a restart reads: the file on the output root, not the engine that wrote it.
+    assert RecordStore(rig.out).comfyui_nodes() == [url]
+    assert (rig.out / NODES_FILE).read_bytes() == data
+    assert list(rig.out.glob("nodes.*.tmp")) == []
 
 
 @pytest.mark.parametrize("content", ["not json", "{}", '["ftp://elsewhere"]'])
