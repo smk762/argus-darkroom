@@ -23,7 +23,9 @@ With no SingGuard URL the server still starts, as :func:`unguarded_app`: ``/heal
 ``DELETE /record/{id}`` work, and everything else answers 503 naming the variables to set.
 
 Reads are open to the configured CORS origins; writes are refused from any other origin (``WriteGuard`` and
-``cross_site_refuse``, because CORS alone is not a write boundary). The server binds to localhost by default.
+``cross_site_refuse``, because CORS alone is not a write boundary). The server binds to localhost by default. A request
+whose ``Host`` is not an IP address, localhost or a trusted name is refused, reads included (``HostGuard``), and so is a
+body over :data:`MAX_BODY_BYTES` (``BodyCap``).
 With ``ARGUS_DARKROOM_READ_ONLY=1`` every write is refused from every origin, ``POST /preflight`` included.
 
 One generation runs at a time and a second gets 409, unless the GPU coordinator is the broker (argus-iris): then up to
@@ -54,7 +56,7 @@ from argus_cortex.hashing import sha256_hex
 from argus_cortex.moderation import NudeNetClient
 from argus_cortex.moderation import policies as policy_table
 from argus_cortex.net import open_peer
-from argus_cortex.server import WriteGuard, constant_refuse, cross_site_refuse
+from argus_cortex.server import BodyCap, HostGuard, WriteGuard, constant_refuse, cross_site_refuse
 from argus_cortex.service import DependencyCheck, install_health
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
@@ -64,8 +66,9 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from argus_darkroom import __version__, gpu
 from argus_darkroom.age import AgeStatus, HttpAgeEstimator, remote_age_status
 from argus_darkroom.comfyui import GenerationError
-from argus_darkroom.config import GUARD_VARIABLES, Settings, Unguarded
+from argus_darkroom.config import DOCKER_HOST, GUARD_VARIABLES, Settings, Unguarded
 from argus_darkroom.engine import Engine
+from argus_darkroom.images import MAX_INPUT_BYTES
 from argus_darkroom.modelfiles import pick_default
 from argus_darkroom.models import RECORD_VERSION, DepthRecord, GenerationRecord, Outcome
 from argus_darkroom.request import GenerateRequest, RequestError
@@ -79,6 +82,9 @@ PROBE_TIMEOUT = 2.0
 # the check reports what the probe found and is not cut off first.
 HEALTH_CHECK_TIMEOUT = 10.0
 MAX_PAGE = 200
+# The largest request body read: the three images a generation can carry (init image, mask, pose photo) at their own
+# limit in base64, and 4 MiB for the rest of the JSON. Each image's own limit still applies after this.
+MAX_BODY_BYTES = 3 * 4 * -(-MAX_INPUT_BYTES // 3) + 4 * 1024 * 1024
 
 
 def probe(url: str) -> bool:
@@ -226,16 +232,21 @@ class _Sink(io.RawIOBase):
         return chunk
 
 
-def _guard_writes(app: FastAPI, cors_origins: tuple[str, ...], read_only: bool) -> None:
-    """CORS and the write guard, the same on the guarded app and the unguarded one."""
+def _guard_requests(app: FastAPI, cfg: Settings | Unguarded) -> None:
+    """CORS, the Host and write guards and the body cap, the same on the guarded app and the unguarded one."""
+    cors_origins, read_only = cfg.cors_origins, cfg.read_only
     wildcard = "*" in cors_origins
     named = [o for o in cors_origins if o != "*"]
+    # Added first, so innermost: a request that is refused anyway is refused before its body is looked at.
+    app.add_middleware(BodyCap, max_bytes=MAX_BODY_BYTES)
     # A wildcard grants anonymous reads, never a cross-site write: naming an origin is the way to get those.
-    app.add_middleware(WriteGuard, refuse=cross_site_refuse(named))
+    app.add_middleware(WriteGuard, refuse=cross_site_refuse(named, cfg.trusted_hosts))
     if read_only:
         # Method-based, so it covers every write route, current and future, and POST /preflight, which writes nothing
         # but spends a SingGuard call. Added before CORS so that CORS stays outermost and a 403 keeps its headers.
         app.add_middleware(WriteGuard, refuse=constant_refuse(READ_ONLY_REFUSAL))
+    # Reads too: a page on a DNS name rebound to this machine could otherwise read every record and image.
+    app.add_middleware(HostGuard, trusted_hosts=(DOCKER_HOST, *cfg.trusted_hosts))
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"] if wildcard else named,
@@ -389,7 +400,7 @@ def unguarded_app(cfg: Unguarded) -> FastAPI:
     app = FastAPI(title="Argus Darkroom", description="Guarded image generation.", version=__version__)
     app.state.engine = None
     app.state.unguarded = cfg
-    _guard_writes(app, cfg.cors_origins, cfg.read_only)
+    _guard_requests(app, cfg)
 
     def health_fields() -> dict:
         # Every field the guarded /health has, so a client that reads one finds it: nothing answers, nothing can run.
@@ -472,7 +483,7 @@ def create_app(engine: Engine | None = None, settings: Settings | None = None) -
     # busy, which would refuse every removal during a generation.
     record_lock = threading.Lock()
 
-    _guard_writes(app, cfg.cors_origins, cfg.read_only)
+    _guard_requests(app, cfg)
     record_or_404 = _serve_records(app, engine.store, record_lock)
 
     def busy_detail() -> str:

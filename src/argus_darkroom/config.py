@@ -29,6 +29,10 @@ from argus_darkroom.models import MinorExposedRule
 # Safelight's origins, published (3000) and `make dev` (3097): read from them by default, and the only ones trusted to
 # write unless others are named.
 LOCAL_ORIGINS = tuple(f"http://{host}:{port}" for port in (3000, 3097) for host in ("localhost", "127.0.0.1"))
+# Docker's name for the host, which a container on this machine calls darkroom by (argus-mint's compose default). Always
+# answered: Docker sets it inside the container, and no public name can be it. A page served from it may write only if
+# ARGUS_DARKROOM_TRUSTED_HOSTS lists it.
+DOCKER_HOST = "host.docker.internal"
 
 
 # How the minor-exposed rule places exposure (ARGUS_DARKROOM_MINOR_EXPOSED); the first is the default.
@@ -83,6 +87,7 @@ class Unguarded:
     devmode: bool
     read_only: bool
     cors_origins: tuple[str, ...]
+    trusted_hosts: tuple[str, ...] = ()
 
     @property
     def reason(self) -> str:
@@ -123,6 +128,8 @@ class Settings:
     demo: bool = False
     # Origins allowed to read and, if named, to write. ``*`` allows anonymous reads from anywhere, never writes.
     cors_origins: tuple[str, ...] = LOCAL_ORIGINS
+    # The DNS names the server answers to, beside IP addresses, localhost and DOCKER_HOST. A page on one may write.
+    trusted_hosts: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.singguard_url.strip():
@@ -200,6 +207,8 @@ class Settings:
         devmode = flag(declared.DEVMODE)
         read_only = flag(declared.READ_ONLY)
         cors_origins = tuple(o.strip() for o in get(declared.CORS_ORIGINS).split(",") if o.strip()) or LOCAL_ORIGINS
+        named_hosts = (h.strip() for h in get(declared.TRUSTED_HOSTS).split(","))
+        trusted_hosts = tuple(h for h in named_hosts if h)
         comfyui_url, _ = peer("comfyui", declared.COMFYUI_URL)
         if not comfyui_url:
             raise ConfigError(f"{declared.COMFYUI_URL.name} is off: darkroom renders through ComfyUI")
@@ -221,6 +230,7 @@ class Settings:
                 devmode=devmode,
                 read_only=read_only,
                 cors_origins=cors_origins,
+                trusted_hosts=trusted_hosts,
             )
         return cls(
             singguard_url=singguard_url,
@@ -243,4 +253,5 @@ class Settings:
             devmode=devmode,
             read_only=read_only,
             cors_origins=cors_origins,
+            trusted_hosts=trusted_hosts,
         )
