@@ -16,15 +16,16 @@ from argus_cortex.service import ServiceHealth
 from fake_comfyui import FakeComfyUI, event, grey_png
 from fakes import FakeFaces, FakeNudeNet, safe_answer, unsafe_answer
 from PIL import Image
-from rig import EXAMPLES, ILLEGAL_A, SAMPLING, Rig, answers, is_image_scan
-from starlette.testclient import TestClient
+from rig import EXAMPLES, ILLEGAL_A, SAMPLING, Rig, TestClient, answers, is_image_scan
 
 from argus_darkroom import __version__
 from argus_darkroom.comfyui import ComfyUIClient
 from argus_darkroom.config import ConfigError, Settings
+from argus_darkroom.images import MAX_INPUT_BYTES
 from argus_darkroom.modelfiles import ModelLibrary, pick_default
 from argus_darkroom.models import RECORD_VERSION
 from argus_darkroom.prompt import frame
+from argus_darkroom.server import app as app_module
 from argus_darkroom.server import create_app
 from argus_darkroom.server.app import POLICY_SUMMARIES
 
@@ -1044,6 +1045,68 @@ def test_a_wildcard_grants_reads_never_writes(rig) -> None:
 
 def test_requests_without_an_origin_are_not_browser_writes(rig) -> None:
     assert client(rig).post("/preflight", json=BODY).status_code == 200  # curl, the CLI, server to server
+
+
+@pytest.mark.parametrize("host", ["rebound.example", "rebound.example:8106", "localhost.rebound.example", "testserver"])
+def test_a_request_under_an_untrusted_name_is_refused(rig, host) -> None:
+    c = client(rig)
+    record = generate(c)
+    rig.singguard.requests.clear()
+    for path in ("/health", "/records", f"/record/{record['id']}", f"/image/{record['id']}", "/archive"):
+        got = c.get(path, headers={"Host": host})
+        assert (got.status_code, got.json()) == (403, {"detail": "untrusted Host"}), path
+    # The page's own origin matches the Host it sends, so the write guard alone would have to be the one to notice.
+    for headers in ({"Host": host}, {"Host": host, "Origin": f"http://{host}"}):
+        assert c.post("/preflight", json=BODY, headers=headers).status_code == 403
+    assert c.delete(f"/record/{record['id']}", headers={"Host": host}).status_code == 403
+    assert rig.singguard.requests == [] and c.get(f"/image/{record['id']}").status_code == 200
+
+
+@pytest.mark.parametrize(
+    "host", ["localhost:8106", "127.0.0.1:8106", "192.168.1.20:8106", "[::1]:8106", "host.docker.internal:8106"]
+)
+def test_an_address_or_dockers_host_name_needs_no_setting(rig, host) -> None:
+    assert client(rig).get("/records", headers={"Host": host}).status_code == 200
+
+
+def test_dockers_host_name_is_answered_but_a_page_on_it_may_not_write(rig) -> None:
+    host = {"Host": "host.docker.internal:8106"}
+    page = host | {"Origin": "http://host.docker.internal:8106"}
+    c = client(rig)
+    assert c.post("/preflight", json=BODY, headers=host).status_code == 200  # argus-mint: a server sends no Origin
+    assert c.post("/preflight", json=BODY, headers=page).status_code == 403
+    named = client(rig, trusted_hosts=("host.docker.internal",))
+    assert named.post("/preflight", json=BODY, headers=page).status_code == 200
+
+
+def test_a_named_host_is_trusted_beside_the_ones_that_always_are(rig, monkeypatch) -> None:
+    monkeypatch.setenv("ARGUS_DARKROOM_SINGGUARD_URL", rig.singguard.url)
+    monkeypatch.setenv("ARGUS_DARKROOM_TRUSTED_HOSTS", " Darkroom, gpu-box.lan ,")
+    hosts = Settings.from_env().trusted_hosts
+    assert hosts == ("Darkroom", "gpu-box.lan")
+    c = client(rig, trusted_hosts=hosts)
+    assert c.get("/records", headers={"Host": "host.docker.internal:8106"}).status_code == 200
+    for host in ("darkroom:8106", "gpu-box.lan"):
+        assert c.get("/records", headers={"Host": host}).status_code == 200
+        # A UI served from the same name may write.
+        assert c.post("/preflight", json=BODY, headers={"Host": host, "Origin": f"http://{host}"}).status_code == 200
+    assert c.get("/records", headers={"Host": "other.lan"}).status_code == 403
+
+
+def test_a_body_over_the_cap_is_refused_before_anything_runs(rig, monkeypatch) -> None:
+    # Room for every image a request can carry, at its own limit: the cap never refuses what the engine would take.
+    assert 3 * len(base64.b64encode(bytes(MAX_INPUT_BYTES))) < app_module.MAX_BODY_BYTES
+    monkeypatch.setattr(app_module, "MAX_BODY_BYTES", 2000)
+    c = client(rig)
+    assert c.post("/preflight", json=BODY).status_code == 200
+    rig.singguard.requests.clear()
+    big = json.dumps(BODY | {"user_prompt": BODY["user_prompt"] + " " * 2000}).encode()
+    kind = {"Content-Type": "application/json"}
+    for path in ("/preflight", "/generate/stream"):
+        assert c.post(path, content=big, headers=kind).status_code == 413
+        # Chunked: no length is declared, so it is counted as it arrives.
+        assert c.post(path, content=iter([big[:1000], big[1000:]]), headers=kind).status_code == 413
+    assert rig.singguard.requests == [] and rig.comfyui.graphs == []
 
 
 def test_grey_png_helper_is_a_real_png() -> None:

@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- A request whose `Host` is a DNS name darkroom does not know is refused with a 403, reads included, so a web page cannot
+  read your images by pointing a name of its own at your machine (DNS rebinding). **If anything reaches darkroom by a
+  name** (a LAN host name, a reverse proxy, a container name on a shared Docker network), **list the name in
+  `ARGUS_DARKROOM_TRUSTED_HOSTS` when you upgrade.** IP addresses, `localhost` and `host.docker.internal` need nothing.
+- A request body over 68 MiB is refused with a 413 instead of being read into memory.
 - Compose no longer passes `ARGUS_GPU_BROKER_TOKEN` to the container, where `docker inspect` showed it. **If you set it
   in `.env`, move it to `/etc/argus/suite.env`** (`root:argus`, mode 640) before you upgrade: without it a broker that
   needs a token refuses every lease, and **every render fails**.

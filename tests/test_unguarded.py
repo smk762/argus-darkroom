@@ -19,12 +19,12 @@ import pytest
 import structlog
 from argus_cortex.service import ServiceHealth
 from fakes import FakeFaces
-from rig import SAMPLING
+from rig import SAMPLING, TestClient
 from starlette.routing import Route
-from starlette.testclient import TestClient
 
 from argus_darkroom.config import GUARD_VARIABLES, ConfigError, GuardNotConfigured, Settings, Unguarded
 from argus_darkroom.guard import Guard
+from argus_darkroom.server import app as app_module
 from argus_darkroom.server import create_app
 from argus_darkroom.server.app import unguarded_app
 
@@ -310,3 +310,12 @@ def test_an_unguarded_app_built_directly_is_as_closed(tmp_path) -> None:
     c = TestClient(unguarded_app(cfg))
     assert refusal(c.post("/generate/stream", json=BODY)) == cfg.reason
     assert c.get("/records").json()["total"] == 0
+
+
+def test_the_unguarded_server_has_the_same_request_guards(closed, monkeypatch) -> None:
+    monkeypatch.setattr(app_module, "MAX_BODY_BYTES", 2000)
+    c = closed.start("unset")
+    assert c.get("/records").status_code == 200
+    assert c.get("/records", headers={"Host": "rebound.example"}).status_code == 403
+    assert c.get("/records", headers={"Host": "host.docker.internal:8106"}).status_code == 200
+    assert c.post("/preflight", content=b" " * 3000).status_code == 413
