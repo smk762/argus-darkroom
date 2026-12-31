@@ -183,3 +183,33 @@ def test_store_uses_cortex_write_atomic() -> None:
     assert not hasattr(store_mod, "_fsync_dir")
     assert not hasattr(store_mod, "_write_atomic")
     assert store_mod.write_atomic is write_atomic
+
+
+def test_concurrent_add_comfyui_node_does_not_lose_updates(tmp_path, monkeypatch) -> None:
+    import threading
+
+    from argus_darkroom import store as store_mod
+
+    store = RecordStore(tmp_path)
+    entered = threading.Event()
+    proceed = threading.Event()
+    real_write = store_mod.write_atomic
+    calls = 0
+
+    def slow_write(path, data, **kw):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            entered.set()
+            proceed.wait(0.2)
+        return real_write(path, data, **kw)
+
+    monkeypatch.setattr(store_mod, "write_atomic", slow_write)
+    t1 = threading.Thread(target=store.add_comfyui_node, args=("http://127.0.0.1:8188",))
+    t2 = threading.Thread(target=store.add_comfyui_node, args=("http://127.0.0.1:8189",))
+    t1.start()
+    assert entered.wait(2)
+    t2.start()
+    t1.join(5)
+    t2.join(5)
+    assert set(store.comfyui_nodes()) == {"http://127.0.0.1:8188", "http://127.0.0.1:8189"}

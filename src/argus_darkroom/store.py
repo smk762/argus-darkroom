@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import uuid
 from pathlib import Path
 from typing import Literal
@@ -41,6 +42,7 @@ class RecordStore:
     def __init__(self, root: str | Path) -> None:
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
+        self._nodes_lock = threading.Lock()
 
     def record_path(self, record_id: str) -> Path:
         if not valid_id(record_id):
@@ -93,13 +95,14 @@ class RecordStore:
 
     def add_comfyui_node(self, base_url: str) -> None:
         """Remember *base_url*, so a purge after a restart still reaches it."""
-        nodes = self.comfyui_nodes()
-        if base_url not in nodes:
-            write_atomic(
-                self.root / NODES_FILE,
-                json.dumps([*nodes, base_url]).encode("utf-8"),
-                tmp_prefix="nodes.",
-            )
+        with self._nodes_lock:
+            nodes = self.comfyui_nodes()
+            if base_url not in nodes:
+                write_atomic(
+                    self.root / NODES_FILE,
+                    json.dumps([*nodes, base_url]).encode("utf-8"),
+                    tmp_prefix="nodes.",
+                )
 
     def exists(self, record_id: str) -> bool:
         """Whether *record_id* has a record file, readable or not."""
