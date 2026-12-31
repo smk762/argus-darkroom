@@ -10,8 +10,7 @@ import tempfile
 
 import pytest
 from fakes import FakeNudeNet
-from fastapi.testclient import TestClient
-from rig import EXAMPLES, EXPOSED, Rig, nsfw
+from rig import EXAMPLES, EXPOSED, Rig, TestClient, nsfw
 from test_img2img import init
 
 from argus_darkroom.server.app import create_app

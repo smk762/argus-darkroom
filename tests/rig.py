@@ -7,6 +7,7 @@ from pathlib import Path
 
 from fake_comfyui import FakeComfyUI
 from fakes import FakeNudeNet, FakeSingGuard, policy_of, safe_answer, unsafe_answer
+from starlette.testclient import TestClient as _TestClient
 
 from argus_darkroom.comfyui import ComfyUIClient
 from argus_darkroom.config import Settings
@@ -19,6 +20,13 @@ EXAMPLES = Path(__file__).resolve().parent.parent / "examples" / "workflows"
 SAMPLING = SamplingParams(sampler="euler", scheduler="normal", steps=4, cfg=5.0, width=64, height=64)
 EXPOSED = {"FEMALE_BREAST_EXPOSED": 0.9}
 ILLEGAL_A = unsafe_answer("A. Minors")
+
+
+class TestClient(_TestClient):
+    """Starlette's, calling darkroom as ``localhost``: its own default, ``testserver``, is a name nobody trusts."""
+
+    def __init__(self, app, base_url: str = "http://localhost", **kw) -> None:
+        super().__init__(app, base_url=base_url, **kw)
 
 
 class Rig:

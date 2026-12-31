@@ -49,6 +49,7 @@ services:
       ARGUS_DARKROOM_DEVMODE: ${ARGUS_DARKROOM_DEVMODE:-${DEVMODE:-0}}
       ARGUS_DARKROOM_READ_ONLY: ${ARGUS_DARKROOM_READ_ONLY:-${READ_ONLY:-0}}
       ARGUS_DARKROOM_CORS_ORIGINS: ${ARGUS_DARKROOM_CORS_ORIGINS:-${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}}
+      ARGUS_DARKROOM_TRUSTED_HOSTS: ${ARGUS_DARKROOM_TRUSTED_HOSTS:-${TRUSTED_HOSTS:-}}
       # GPU leases. Unset is no gating. With a broker URL, darkroom registers /app/gpu-tenant.yaml with argus-iris at
       # startup, and iris queues each render and expansion and may name the node to send it to; the fallback is used
       # while iris is down. In this container `lease` orders darkroom's own runs only: no lock directory is shared

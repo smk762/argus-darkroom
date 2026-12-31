@@ -184,6 +184,14 @@ CORS_ORIGINS = _own(
     example="http://localhost:3000,http://127.0.0.1:3000",
     section=_SERVER,
 )
+TRUSTED_HOSTS = _own(
+    "TRUSTED_HOSTS",
+    "DNS names callers reach darkroom by, comma separated, without a port: a LAN host name, a reverse proxy's name, the\n"
+    "container's name on a shared Docker network. IP addresses, localhost and host.docker.internal always work. A\n"
+    "request under any other name gets a 403, so that a web page cannot read darkroom through a name it controls.",
+    example="darkroom,gpu-box.lan",
+    section=_SERVER,
+)
 DEVMODE = _own(
     "DEVMODE",
     "1 adds POST /purge and the purge button in safelight: it deletes every record and image. Leave it off. The write\n"
@@ -277,6 +285,7 @@ SETTINGS = (
     OUTPUT_ROOT,
     READ_ONLY,
     CORS_ORIGINS,
+    TRUSTED_HOSTS,
     DEVMODE,
     *SUITE_URLS,
     CURATOR_URL,
