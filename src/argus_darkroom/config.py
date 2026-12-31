@@ -99,6 +99,7 @@ class Unguarded:
 class Settings:
     singguard_url: str
     comfyui_url: str = "http://localhost:8188"
+    comfyui_allowed_hosts: tuple[str, ...] = ()
     ollama_url: str = ""  # empty turns prompt expansion off
     ollama_model: str = ""
     nudenet_url: str = ""  # empty: SFW generation is unavailable
@@ -212,6 +213,7 @@ class Settings:
         comfyui_url, _ = peer("comfyui", declared.COMFYUI_URL)
         if not comfyui_url:
             raise ConfigError(f"{declared.COMFYUI_URL.name} is off: darkroom renders through ComfyUI")
+        comfyui_allowed_hosts = tuple(h.strip() for h in get(declared.COMFYUI_ALLOWED_HOSTS).split(",") if h.strip())
         nudenet_url = peer("nudenet", declared.NUDENET_URL)[0]
         ollama_url = peer("ollama", declared.OLLAMA_URL)[0]
         curator_url, own_age_url = peer("curator", declared.AGE_URL)
@@ -235,6 +237,7 @@ class Settings:
         return cls(
             singguard_url=singguard_url,
             comfyui_url=comfyui_url,
+            comfyui_allowed_hosts=comfyui_allowed_hosts,
             ollama_url=ollama_url,
             ollama_model=get(declared.OLLAMA_MODEL),
             nudenet_url=nudenet_url,
