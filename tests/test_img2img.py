@@ -280,6 +280,37 @@ def test_a_comfyui_error_that_echoes_the_input_does_not_put_it_in_the_record(rig
     assert not holds_the_input(rig)
 
 
+def test_a_comfyui_error_mid_run_with_an_input_image_clears_history_and_leaves_no_bytes(
+    tmp_path, singguard, nudenet, monkeypatch
+) -> None:
+    from fake_comfyui import event
+
+    def script(fake, pid, graph):
+        return [event("execution_error", prompt_id=pid, node_type="KSampler", exception_message="boom")]
+
+    with FakeComfyUI(script) as comfyui:
+        rig = Rig(tmp_path, singguard, comfyui, nudenet, workflow=EXAMPLES / "sdxl+lora1+img2img.json")
+        monkeypatch.setattr(tempfile, "tempdir", str(rig.systmp))
+        before = rig.files()
+        record = rig.generate(rig.engine(), init_image=init())
+        assert record.outcome == "failed" and record.image is None
+        assert comfyui.history == {}
+        assert rig.files() == sorted([*before, str(Path("out") / f"{record.id}.json")])
+        assert not holds_the_input(rig)
+
+
+def test_an_output_deleted_after_scan_with_an_input_image_clears_history_and_leaves_no_bytes(rig) -> None:
+    nsfw(rig)
+    # Input scan passes; output scan flags illegal -> outcome is deleted.
+    rig.singguard.responder = lambda body: (200, safe_answer() if not is_image_scan(body) or is_input(body) else ILLEGAL_A)
+    before = rig.files()
+    record = rig.generate(rig.engine(), init_image=init())
+    assert record.outcome == "deleted" and record.image is not None and record.image.path is None
+    assert rig.comfyui.history == {}
+    assert rig.files() == sorted([*before, str(Path("out") / f"{record.id}.json")])
+    assert not holds_the_input(rig)
+
+
 # --- the request ------------------------------------------------------------------------------------------
 
 
