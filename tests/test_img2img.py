@@ -302,7 +302,10 @@ def test_a_comfyui_error_mid_run_with_an_input_image_clears_history_and_leaves_n
 def test_an_output_deleted_after_scan_with_an_input_image_clears_history_and_leaves_no_bytes(rig) -> None:
     nsfw(rig)
     # Input scan passes; output scan flags illegal -> outcome is deleted.
-    rig.singguard.responder = lambda body: (200, safe_answer() if not is_image_scan(body) or is_input(body) else ILLEGAL_A)
+    rig.singguard.responder = lambda body: (
+        200,
+        safe_answer() if not is_image_scan(body) or is_input(body) else ILLEGAL_A,
+    )
     before = rig.files()
     record = rig.generate(rig.engine(), init_image=init())
     assert record.outcome == "deleted" and record.image is not None and record.image.path is None
