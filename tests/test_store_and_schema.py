@@ -192,8 +192,11 @@ def test_concurrent_add_comfyui_node_does_not_lose_updates(tmp_path, monkeypatch
 
     store = RecordStore(tmp_path)
     entered = threading.Event()
+    t2_started = threading.Event()
+    t2_read = threading.Event()
     proceed = threading.Event()
     real_write = store_mod.write_atomic
+    real_nodes = store.comfyui_nodes
     calls = 0
 
     def slow_write(path, data, **kw):
@@ -201,15 +204,29 @@ def test_concurrent_add_comfyui_node_does_not_lose_updates(tmp_path, monkeypatch
         calls += 1
         if calls == 1:
             entered.set()
-            proceed.wait(0.2)
+            assert proceed.wait(2)
         return real_write(path, data, **kw)
 
+    def tracked_nodes():
+        if entered.is_set() and not proceed.is_set():
+            t2_read.set()
+        return real_nodes()
+
+    def add_second() -> None:
+        t2_started.set()
+        store.add_comfyui_node("http://127.0.0.1:8189")
+
     monkeypatch.setattr(store_mod, "write_atomic", slow_write)
+    monkeypatch.setattr(store, "comfyui_nodes", tracked_nodes)
     t1 = threading.Thread(target=store.add_comfyui_node, args=("http://127.0.0.1:8188",))
-    t2 = threading.Thread(target=store.add_comfyui_node, args=("http://127.0.0.1:8189",))
+    t2 = threading.Thread(target=add_second)
     t1.start()
     assert entered.wait(2)
     t2.start()
+    assert t2_started.wait(2)
+    # Without locking, t2 enters comfyui_nodes() immediately; with locking, it blocks on _nodes_lock.
+    t2_read.wait(0.05)
+    proceed.set()
     t1.join(5)
     t2.join(5)
     assert set(store.comfyui_nodes()) == {"http://127.0.0.1:8188", "http://127.0.0.1:8189"}
