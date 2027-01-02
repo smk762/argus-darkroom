@@ -197,6 +197,7 @@ class Engine:
         # ComfyUI on the nodes the GPU broker sent work to, by base URL, so a purge can reach every one of them. The
         # store keeps the URLs: a prompt left on a node before a restart is still darkroom's to clear.
         self._comfyui_at: dict[str, ComfyUIClient] = {}
+        self._saved_comfyui_nodes: set[str] = set()
         self.comfyui_nodes_known = True  # False when that list could not be read or added to
         self._comfyui_lock = threading.Lock()
         self.load_comfyui_nodes()
@@ -517,6 +518,7 @@ class Engine:
         with self._comfyui_lock:
             try:
                 for url in self.store.comfyui_nodes():
+                    self._saved_comfyui_nodes.add(url)
                     if url != self.comfyui.base_url and url not in self._comfyui_at:
                         self._comfyui_at[url] = self._comfyui_client(url)
             except (OSError, ValueError) as exc:
@@ -591,7 +593,8 @@ class Engine:
         key = base_url.strip().rstrip("/")
         with self._comfyui_lock:
             if key == self.comfyui.base_url:
-                self._save_comfyui_node(key)  # the setting may name another ComfyUI by the time of a purge
+                if key not in self._saved_comfyui_nodes:
+                    self._save_comfyui_node(key)  # the setting may name another ComfyUI by the time of a purge
                 return self.comfyui
             if not self._comfyui_url_allowed(key):
                 raise GenerationError("the GPU broker named an unusable ComfyUI URL: host is not in the allowlist")
@@ -602,6 +605,7 @@ class Engine:
                 except ValueError as exc:
                     raise GenerationError(f"the GPU broker named an unusable ComfyUI URL: {exc}") from exc
                 self._comfyui_at[key] = client
+            if key not in self._saved_comfyui_nodes:
                 self._save_comfyui_node(key)
         return client
 
@@ -611,6 +615,8 @@ class Engine:
         except (OSError, ValueError) as exc:  # costs a later purge its certainty, not this run its image
             logger.warning("comfyui.node_not_saved", error=str(exc))
             self.comfyui_nodes_known = False
+        else:
+            self._saved_comfyui_nodes.add(base_url)
 
     @contextlib.contextmanager
     def _comfyui_lease(self, footprint: gpu.Footprint, caller: str, priority: PriorityClass) -> Iterator[ComfyUIClient]:
