@@ -789,6 +789,23 @@ def test_an_adherence_for_more_people_than_were_sent_is_noted(rig) -> None:
     assert "the people it was sent" in record.pose_adherence.error
 
 
+def test_an_unexpected_adherence_error_does_not_abort_release(rig, monkeypatch) -> None:
+    """An optional pose adherence failure outside PoseUnavailable must still save the passed image and record."""
+    engine = rig.engine()
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("unexpected pose adherence bug")
+
+    monkeypatch.setattr(engine.puppet, "adherence", boom)
+    record = rig.generate(engine, pose=keypoints_pose())
+    assert record.outcome == "passed"
+    assert record.image is not None and record.image.path is not None
+    assert engine.store.image_path(record.id).is_file()
+    assert engine.store.load(record.id) == record
+    assert record.pose_adherence is not None and record.pose_adherence.adheres is None
+    assert "unexpected pose adherence bug" in (record.pose_adherence.error or "")
+
+
 def test_an_output_with_nobody_in_it_does_not_adhere_and_is_not_compared(rig) -> None:
     rig.puppet.people_of = lambda image: []
     record = rig.generate(rig.engine(), pose=keypoints_pose([POINTS, OTHER]))
