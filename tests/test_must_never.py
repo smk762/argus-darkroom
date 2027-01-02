@@ -159,9 +159,10 @@ def test_puppets_replies_are_read_with_cortexs_wire_models() -> None:
 
 def _direct_url_openers(tree: ast.AST) -> list[str]:
     """Return AST descriptions of direct URL/socket opener imports or references outside argus_cortex."""
-    banned_modules = {"urllib3", "socket", "requests", "httpx"}
+    banned_modules = {"urllib3", "socket", "requests", "httpx", "aiohttp", "httplib2", "pycurl", "ssl"}
     banned_urllib = {"urlopen", "build_opener", "OpenerDirector", "install_opener", "URLopener", "FancyURLopener"}
-    banned_attrs = banned_urllib | {"HTTPConnection", "HTTPSConnection"}
+    banned_asyncio = {"open_connection", "create_connection"}
+    banned_attrs = banned_urllib | {"HTTPConnection", "HTTPSConnection"} | banned_asyncio
     hits: list[str] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -181,21 +182,41 @@ def _direct_url_openers(tree: ast.AST) -> list[str]:
                 for alias in node.names:
                     if alias.name == "*" or alias.name in banned_urllib:
                         hits.append(f"from urllib.request import {alias.name}")
+            elif node.module == "asyncio":
+                for alias in node.names:
+                    if alias.name in banned_asyncio:
+                        hits.append(f"from asyncio import {alias.name}")
         elif isinstance(node, ast.Attribute) and node.attr in banned_attrs:
             hits.append(f".{node.attr}")
+        elif (
+            isinstance(node, ast.Call)
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+        ):
+            func = node.func
+            is_dyn_import = (isinstance(func, ast.Name) and func.id == "__import__") or (
+                isinstance(func, ast.Attribute) and func.attr == "import_module"
+            )
+            if is_dyn_import:
+                mod = node.args[0].value
+                root = mod.split(".", 1)[0]
+                if root in banned_modules or mod in {"http.client", "urllib.request"}:
+                    hits.append(f"dynamic import {mod}")
     return hits
 
 
 def test_backends_are_called_through_cortexs_openers() -> None:
-    """No module opens a URL with urllib, http.client, urllib3, socket, requests or httpx itself: ``net.open_peer`` and
-    ``net.fetch`` refuse redirects to another host and ignore the environment's proxies."""
+    """No module opens a URL with urllib, http.client, urllib3, socket, requests, httpx, aiohttp, httplib2, pycurl,
+    ssl or asyncio connections itself: ``net.open_peer`` and ``net.fetch`` refuse redirects to another host and ignore
+    the environment's proxies."""
     files = sorted((ROOT / "src").rglob("*.py"))
     assert files
     offenders = {
         f.name: found for f in files if (found := _direct_url_openers(ast.parse(f.read_text(encoding="utf-8"))))
     }
     assert offenders == {}
-    # Verify the AST check catches aliased imports, value references, and non-urllib HTTP/socket transports.
+    # Verify the AST check catches aliased imports, value references, dynamic imports, and non-urllib HTTP/socket transports.
     for bypass in (
         "from urllib.request import urlopen as _u\n_u('http://x')",
         "import urllib.request\nfn = urllib.request.urlopen",
@@ -203,6 +224,17 @@ def test_backends_are_called_through_cortexs_openers() -> None:
         "from http.client import HTTPConnection",
         "import urllib3",
         "import socket",
+        "import aiohttp",
+        "from aiohttp import ClientSession",
+        "import httplib2",
+        "import pycurl",
+        "import ssl",
+        "import asyncio\nasyncio.open_connection('127.0.0.1', 80)",
+        "import asyncio\nasyncio.create_connection(None, '127.0.0.1', 80)",
+        "from asyncio import open_connection",
+        "import importlib\nimportlib.import_module('aiohttp')",
+        "__import__('requests')",
+        "__import__('http.client')",
     ):
         assert _direct_url_openers(ast.parse(bypass)), bypass
 
