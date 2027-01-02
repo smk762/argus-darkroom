@@ -570,3 +570,23 @@ def test_failed_broker_node_save_is_retried_on_next_lease(tmp_path, singguard, n
         other.history["left"] = {"prompt": [1, "left", {}, {"client_id": CLIENT_PREFIX + "x"}, []]}
         assert _purge(rig)["comfyui_history"] == 1
         assert other.history == {}
+
+
+@pytest.mark.parametrize("configured", [True, False], ids=["configured", "other"])
+def test_a_lost_node_entry_is_saved_again_on_the_next_lease(tmp_path, singguard, nudenet, configured) -> None:
+    """The list can lose a node while the server runs (the output root cleared, another process's write). The next
+    lease puts it back, so a purge after a restart on another setting still clears that node."""
+    with FakeComfyUI() as first, FakeComfyUI() as second, FakeComfyUI() as later:
+        rig = Rig(tmp_path, singguard, first, nudenet, devmode=True)
+        rig.settings = replace(rig.settings, comfyui_allowed_hosts=(second.url,))
+        used = first if configured else second
+        engine = rig.engine(gpu_coordinator=Recording(base_url=used.url))
+        rig.generate(engine)
+        (rig.out / NODES_FILE).unlink()
+        rig.generate(engine)
+        assert RecordStore(rig.out).comfyui_nodes() == [used.url]
+        used.history.clear()
+        used.history["left"] = {"prompt": [1, "left", {}, {"client_id": CLIENT_PREFIX + "x"}, []]}
+        rig.comfyui, rig.settings = later, replace(rig.settings, comfyui_url=later.url)
+        assert _purge(rig)["comfyui_history"] == 1
+        assert used.history == {}
