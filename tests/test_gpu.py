@@ -162,6 +162,7 @@ def test_an_expansion_lease_that_times_out_is_a_failed_expansion(rig, ollama) ->
 
 def test_the_render_goes_to_the_comfyui_the_lease_names(rig) -> None:
     with FakeComfyUI() as other:
+        rig.settings = replace(rig.settings, comfyui_allowed_hosts=(other.url,))
         coordinator = Recording(base_url=other.url + "/")
         engine = rig.engine(gpu_coordinator=coordinator)
         # The fakes serve the websocket on its own port; a real ComfyUI serves it at <base_url>/ws.
@@ -297,6 +298,7 @@ def test_with_the_broker_the_gate_still_has_a_limit(rig) -> None:
 def test_purge_clears_darkroom_prompts_on_every_comfyui_the_broker_used(tmp_path, singguard, nudenet) -> None:
     with FakeComfyUI() as comfyui, FakeComfyUI() as other:
         rig = Rig(tmp_path, singguard, comfyui, nudenet, devmode=True)
+        rig.settings = replace(rig.settings, comfyui_allowed_hosts=(other.url,))
         engine = rig.engine(gpu_coordinator=Recording(base_url=other.url))
         engine._comfyui_at[other.url] = ComfyUIClient(other.url, ws_url=other.ws_url, timeout=5)
         c = TestClient(create_app(engine))
@@ -316,6 +318,7 @@ def _purge(rig: Rig) -> dict:
 def test_purge_after_a_restart_still_clears_the_nodes_the_broker_used(tmp_path, singguard, nudenet) -> None:
     with FakeComfyUI() as comfyui, FakeComfyUI() as other:
         rig = Rig(tmp_path, singguard, comfyui, nudenet, devmode=True)
+        rig.settings = replace(rig.settings, comfyui_allowed_hosts=(other.url,))
         before = rig.engine(gpu_coordinator=Recording(base_url=other.url + "/"))
         rig.generate(before)  # sent to the other node, whatever came of it
         other.history["left"] = {"prompt": [1, "left", {}, {"client_id": CLIENT_PREFIX + "x"}, []]}
@@ -339,6 +342,7 @@ def test_purge_clears_the_configured_comfyui_the_broker_used_after_the_setting_c
 def test_purge_clears_a_node_another_process_used_since_the_server_started(tmp_path, singguard, nudenet) -> None:
     with FakeComfyUI() as comfyui, FakeComfyUI() as other:
         rig = Rig(tmp_path, singguard, comfyui, nudenet, devmode=True)
+        rig.settings = replace(rig.settings, comfyui_allowed_hosts=(other.url,))
         server = TestClient(create_app(rig.engine()))
         # `argus-darkroom generate` beside the server: its own engine on the same output root.
         rig.generate(rig.engine(gpu_coordinator=Recording(base_url=other.url)))
@@ -500,3 +504,43 @@ def test_an_unreachable_broker_does_not_stop_the_server_starting(rig, monkeypatc
     monkeypatch.setenv("ARGUS_GPU_BROKER_URL", "http://127.0.0.1:1")
     with TestClient(create_app(rig.engine())) as c:
         assert c.get("/health").status_code == 200
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "http://evil.example:8188",
+        "http://169.254.169.254/latest/meta-data",
+        "http://user:pass@127.0.0.1:8188",
+        "http://127.0.0.1:8188?extra=1",
+        "http://127.0.0.1:8188?",
+        "http://127.0.0.1:8188#",
+        "http://127.0.0.1:8134",
+        "https://127.0.0.1:8188",
+    ],
+)
+def test_a_broker_lease_to_an_unlisted_or_malformed_host_is_refused_and_not_persisted(rig, bad_url) -> None:
+    engine = rig.engine(gpu_coordinator=Recording(base_url=bad_url))
+    record = rig.generate(engine)
+    assert record.outcome == "failed"
+    assert "allowlist" in (record.outcome_reason or "")
+    assert RecordStore(rig.out).comfyui_nodes() == []
+    assert bad_url not in engine._comfyui_at
+
+
+def test_a_broker_lease_to_an_explicitly_allowed_host_is_accepted(tmp_path, singguard, nudenet) -> None:
+    with FakeComfyUI() as comfyui, FakeComfyUI() as other:
+        rig = Rig(tmp_path, singguard, comfyui, nudenet)
+        # Configure the primary ComfyUI by a different host name (localhost) so other.url (127.0.0.1) is only
+        # accepted because it is in comfyui_allowed_hosts.
+        rig.settings = replace(
+            rig.settings,
+            comfyui_url=comfyui.url.replace("127.0.0.1", "localhost"),
+            comfyui_allowed_hosts=(other.url,),
+        )
+        engine = rig.engine(gpu_coordinator=Recording(base_url=other.url))
+        engine.comfyui = ComfyUIClient(rig.settings.comfyui_url, ws_url=comfyui.ws_url, timeout=5)
+        record = rig.generate(engine)
+        assert "allowlist" not in (record.outcome_reason or "")
+        assert other.url in engine._comfyui_at
+        assert RecordStore(rig.out).comfyui_nodes() == [other.url]
