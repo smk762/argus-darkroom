@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- `ARGUS_DARKROOM_READ_ONLY` in the suite settings file now works under compose. `compose.yaml` passed `0` when it was
+  unset, and that won over the file. **A host whose `/etc/argus/suite.env` already sets it to `1` becomes read-only when
+  it takes this `compose.yaml`**, and a mistyped value there stops the start. To keep such a host writable, set
+  `ARGUS_DARKROOM_READ_ONLY=0` (or the old `READ_ONLY=0`) in `.env`.
 - A request whose `Host` is a DNS name darkroom does not know is refused with a 403, reads included, so a web page cannot
   read your images by pointing a name of its own at your machine (DNS rebinding). **If anything reaches darkroom by a
   name** (a LAN host name, a reverse proxy, a container name on a shared Docker network), **list the name in

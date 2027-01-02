@@ -48,7 +48,8 @@ services:
       ARGUS_DARKROOM_DEFAULT_CHECKPOINT: ${ARGUS_DARKROOM_DEFAULT_CHECKPOINT:-${DEFAULT_CHECKPOINT:-sdxl}}
       ARGUS_DARKROOM_ALLOW_NSFW: ${ARGUS_DARKROOM_ALLOW_NSFW:-${ALLOW_NSFW:-0}}
       ARGUS_DARKROOM_DEVMODE: ${ARGUS_DARKROOM_DEVMODE:-${DEVMODE:-0}}
-      ARGUS_DARKROOM_READ_ONLY: ${ARGUS_DARKROOM_READ_ONLY:-${READ_ONLY:-0}}
+      # Blank when unset, so the suite file's value counts. Either name in .env, 0 included, wins over the file.
+      ARGUS_DARKROOM_READ_ONLY: ${ARGUS_DARKROOM_READ_ONLY:-${READ_ONLY:-}}
       ARGUS_DARKROOM_CORS_ORIGINS: ${ARGUS_DARKROOM_CORS_ORIGINS:-${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}}
       ARGUS_DARKROOM_TRUSTED_HOSTS: ${ARGUS_DARKROOM_TRUSTED_HOSTS:-${TRUSTED_HOSTS:-}}
       # GPU leases. Unset is no gating. With a broker URL, darkroom registers /app/gpu-tenant.yaml with argus-iris at

@@ -122,6 +122,27 @@ def test_an_old_env_file_keeps_its_guards_through_compose(monkeypatch) -> None:
     assert settings.read_only and not settings.allow_nsfw and not settings.devmode
 
 
+@pytest.mark.parametrize(
+    ("env", "file_value", "read_only"),
+    [
+        ({}, None, False),
+        ({}, "1", True),
+        ({OWN + "READ_ONLY": "", "READ_ONLY": ""}, "1", True),
+        ({OWN + "READ_ONLY": "0"}, "1", False),
+        ({"READ_ONLY": "0"}, "1", False),
+        ({OWN + "READ_ONLY": "1"}, "0", True),
+        ({"READ_ONLY": "1"}, "0", True),
+    ],
+)
+def test_the_suite_file_sets_read_only_mode_through_compose_unless_env_does(
+    monkeypatch, tmp_path, env, file_value, read_only
+) -> None:
+    for name, value in _container_env({"SINGGUARD_URL": "http://guard:9150", **env}).items():
+        monkeypatch.setenv(name, value)
+    _suite_file(monkeypatch, tmp_path, "" if file_value is None else f"{OWN}READ_ONLY={file_value}\n")
+    assert Settings.from_env().read_only is read_only
+
+
 def test_a_copied_env_example_starts_closed(monkeypatch, tmp_path) -> None:
     """Every line of it is a comment: with no SingGuard URL set, compose's own defaults build no engine."""
     assert all(not line or line.startswith("#") for line in (ROOT / ".env.example").read_text().splitlines())

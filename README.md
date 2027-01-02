@@ -253,6 +253,7 @@ by every Argus service on the host (see [Shared settings](#shared-settings-the-s
 | `READ_ONLY` | off | Answers 403 to every write from every origin: `POST /preflight`, `POST /generate/stream`, `POST /depth/{id}`, `DELETE /record/{id}` and both purges. Records, images and depth maps stay readable. |
 
 `ALLOW_NSFW`, `DEVMODE` and `READ_ONLY` accept `1`/`true`/`yes`/`on`. A mistyped value is a configuration error that stops the start, never read as off.
+Under compose, `READ_ONLY` comes from `.env`, else the suite file. `ALLOW_NSFW` and `DEVMODE` come from `.env` only: compose passes `0` when they are unset, which wins over the suite file.
 
 ### Shared settings (the suite file)
 
