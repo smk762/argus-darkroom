@@ -27,8 +27,15 @@ from __future__ import annotations
 
 from argus_cortex import gpu as cortex_gpu
 from argus_cortex import settings
-from argus_cortex.gpu import LEASE_ERRORS, Footprint, GpuCoordinator, coordinator_from_env
-from argus_cortex.gpu_wire import PRIORITY_CLASSES, PriorityClass
+from argus_cortex.gpu import (
+    LEASE_ERRORS,
+    PRIORITY_HEADER,
+    Footprint,
+    GpuCoordinator,
+    coordinator_from_env,
+    parse_priority,
+)
+from argus_cortex.gpu_wire import PriorityClass
 
 from argus_darkroom import declared
 from argus_darkroom.redact import redact_token
@@ -51,12 +58,10 @@ __all__ = [
     "queues",
 ]
 
+# What parse_priority gives a caller that names no class. It is also the highest class darkroom leases at.
+DEFAULT_PRIORITY: PriorityClass = "interactive"
 TENANT = "argus-darkroom"
 TARGET_COMFYUI = "comfyui"
-PRIORITY_HEADER = "X-Argus-Priority"
-DEFAULT_PRIORITY: PriorityClass = "interactive"
-# Darkroom's work is never realtime: a caller asking for it gets interactive, the highest class darkroom leases at.
-_CLAMP: dict[str, PriorityClass] = {"realtime": "interactive"}
 # Generations allowed in flight at once when the broker queues them. Past this a new one is still a 409.
 MAX_IN_FLIGHT = 8
 
@@ -71,19 +76,6 @@ EXPAND = Footprint("expand", vram_mb=6000, model_mb=5200, preemptible=False)
 
 def ollama_target(model: str) -> str:
     return f"ollama:{model.strip()}"
-
-
-def parse_priority(raw: str | None) -> PriorityClass:
-    """The priority class a caller asked for (``X-Argus-Priority``); :data:`DEFAULT_PRIORITY` when it asked for none.
-
-    Raises :class:`ValueError` for a name that is not a class.
-    """
-    value = (raw or "").strip().lower()
-    if not value:
-        return DEFAULT_PRIORITY
-    if value not in PRIORITY_CLASSES:
-        raise ValueError(f"{PRIORITY_HEADER} must be one of {', '.join(PRIORITY_CLASSES)}, not {raw!r}")
-    return _CLAMP.get(value, value)  # type: ignore[return-value]
 
 
 def default_coordinator() -> GpuCoordinator:

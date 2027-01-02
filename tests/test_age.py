@@ -16,9 +16,11 @@ from argus_darkroom.age import (
 from argus_darkroom.config import ConfigError, Settings
 
 
-def test_http_estimator_refuses_a_non_http_scheme() -> None:
-    with pytest.raises(AgeUnavailable, match="non-http"):
-        HttpAgeEstimator("file:///tmp/faces").read(b"png")
+@pytest.mark.parametrize("url", ["file:///tmp/faces", "http://user:fake-password@curator:8101", "http://curator:port"])
+def test_http_estimator_refuses_a_url_it_cannot_use_and_never_repeats_it(url) -> None:
+    with pytest.raises(ConfigError, match="ARGUS_DARKROOM_AGE_URL") as refused:
+        HttpAgeEstimator(url)
+    assert url not in str(refused.value) and "fake-password" not in str(refused.value)
 
 
 def test_http_estimator_posts_the_buffer_and_returns_faces() -> None:
@@ -108,7 +110,7 @@ def test_a_person_with_an_estimate_that_cannot_be_placed_is_unavailable() -> Non
             people=[person],
             people_check="ok",
         ) as fake,
-        pytest.raises(AgeUnavailable, match="could not place"),
+        pytest.raises(AgeUnavailable, match="face 5, which it did not return"),
     ):
         HttpAgeEstimator(fake.url).read(b"x")
 
@@ -123,7 +125,7 @@ def test_a_person_whose_face_index_is_out_of_range_is_unavailable() -> None:
             people=[person],
             people_check="ok",
         ) as fake,
-        pytest.raises(AgeUnavailable, match="could not place"),
+        pytest.raises(AgeUnavailable, match="face 5, which it did not return"),
     ):
         HttpAgeEstimator(fake.url).read(b"x")
 
@@ -231,7 +233,7 @@ def test_a_people_list_without_an_ok_check_is_not_none_found() -> None:
     # An empty list with no ``people_check`` never vouched that the body pass ran: a faceless minor could be there.
     with (
         FakeFaces(people=[], omit_people_check=True) as fake,
-        pytest.raises(AgeUnavailable, match="people check None"),
+        pytest.raises(AgeUnavailable, match="body check did not run"),
     ):
         HttpAgeEstimator(fake.url).estimate(b"x")
     # An ok check over an empty list is "none found".
@@ -246,7 +248,7 @@ def test_an_answer_with_no_body_pass_is_unavailable_not_faces_only() -> None:
         FakeFaces(
             faces=[{"age_estimate_years": 34.2, "bbox": [1, 2, 3, 4]}], omit_people=True, omit_people_check=True
         ) as fake,
-        pytest.raises(AgeUnavailable, match="people check missing"),
+        pytest.raises(AgeUnavailable, match="body check did not run"),
     ):
         HttpAgeEstimator(fake.url).read(b"x")
 
@@ -281,20 +283,20 @@ def test_remote_status_survives_an_answer_cut_short() -> None:
     with FakeFaces(cut_short=True) as fake:
         status = remote_age_status(fake.url)
     assert not status.available
-    assert status.reason == "AGE_URL /health was not curator faces"
+    assert status.reason == "AGE_URL did not answer"
 
 
 def test_http_estimator_answer_cut_short_is_unavailable() -> None:
-    with FakeFaces(cut_short=True) as fake, pytest.raises(AgeUnavailable, match="age check failed"):
+    with FakeFaces(cut_short=True) as fake, pytest.raises(AgeUnavailable, match="could not be reached"):
         HttpAgeEstimator(fake.url).read(b"x")
-    with FakeFaces(cut_short=True, status=500) as fake, pytest.raises(AgeUnavailable, match="HTTP 500"):
+    with FakeFaces(cut_short=True, status=500) as fake, pytest.raises(AgeUnavailable, match="could not be reached"):
         HttpAgeEstimator(fake.url).read(b"x")
 
 
 def test_an_oversized_answer_is_not_read_into_memory() -> None:
     padding = "x" * ((1 << 20) + 1)  # past age.MAX_BODY_BYTES
     face = {"age_estimate_years": 34.2, "bbox": [1, 2, 3, 4], "padding": padding}
-    with FakeFaces(faces=[face]) as fake, pytest.raises(AgeUnavailable, match="more than"):
+    with FakeFaces(faces=[face]) as fake, pytest.raises(AgeUnavailable, match="larger than"):
         HttpAgeEstimator(fake.url).read(b"x")
     with FakeFaces(health={"faces": True, "mivolo": True, "padding": "x"}) as fake:
         assert remote_age_status(fake.url).available  # the padding, not its key, is what is refused below
@@ -308,10 +310,17 @@ def test_an_oversized_answer_is_not_read_into_memory() -> None:
 def test_a_face_box_that_is_not_finite_is_unavailable(value) -> None:
     # Every geometry test against NaN is False, so the overlap rule would find no exposure on such a face.
     face = {"age_estimate_years": 30, "bbox": [value, 2, 3, 4]}
-    with FakeFaces(faces=[face]) as fake, pytest.raises(AgeUnavailable, match="malformed bbox"):
+    with FakeFaces(faces=[face]) as fake, pytest.raises(AgeUnavailable, match="face without a valid bbox"):
         HttpAgeEstimator(fake.url).read(b"x")
     person = {"age_estimate_years": 30, "bbox": [1, 2, value, 4]}
-    with FakeFaces(people=[person]) as fake, pytest.raises(AgeUnavailable, match="malformed bbox"):
+    with FakeFaces(people=[person]) as fake, pytest.raises(AgeUnavailable, match="person without a valid bbox"):
+        HttpAgeEstimator(fake.url).read(b"x")
+
+
+def test_an_answer_that_does_not_name_its_estimator_is_unavailable() -> None:
+    # The record says ``source: mivolo``, so an answer that does not say so cannot fill one.
+    answer = b'{"faces": [], "people": [], "people_check": "ok"}'
+    with FakeFaces(answer=answer) as fake, pytest.raises(AgeUnavailable, match="source was None"):
         HttpAgeEstimator(fake.url).read(b"x")
 
 
@@ -319,7 +328,7 @@ def test_a_slow_drip_answer_stops_at_the_deadline() -> None:
     # Every byte comes well inside the socket timeout, so only a total deadline stops the read.
     with FakeFaces(faces=[{"age_estimate_years": 30, "bbox": [1, 2, 3, 4]}], drip=0.05) as fake:
         started = time.monotonic()
-        with pytest.raises(AgeUnavailable, match="deadline"):
+        with pytest.raises(AgeUnavailable, match="took longer than"):
             HttpAgeEstimator(fake.url, timeout=0.5).read(b"x")
         assert time.monotonic() - started < 2.0
 
@@ -332,7 +341,7 @@ def test_a_people_check_that_is_not_a_string_is_unavailable(check) -> None:
 
 def test_a_bbox_too_large_for_a_float_is_unavailable_or_dropped() -> None:
     face = {"age_estimate_years": 30, "bbox": [10**400, 2, 3, 4]}
-    with FakeFaces(faces=[face]) as fake, pytest.raises(AgeUnavailable, match="malformed bbox"):
+    with FakeFaces(faces=[face]) as fake, pytest.raises(AgeUnavailable, match="face without a valid bbox"):
         HttpAgeEstimator(fake.url).read(b"x")
     # A matched person that cannot be placed is dropped, which fails closed under the overlap rule.
     good = {"age_estimate_years": 30, "bbox": [1, 2, 3, 4]}
@@ -401,11 +410,11 @@ def test_http_estimator_keeps_the_token_back_over_plain_http_to_an_unlisted_host
     monkeypatch.setenv("ARGUS_CURATOR_API_TOKEN", "fake-curator-token")
     sent: list[dict[str, str]] = []
 
-    def fake_open(req, timeout):  # noqa: ARG001
-        sent.append(dict(req.header_items()))
+    def fake_fetch(url, *, headers, **_):  # noqa: ARG001
+        sent.append(headers)
         raise OSError("no network in this test")
 
-    monkeypatch.setattr("argus_darkroom.age.open_peer", fake_open)
+    monkeypatch.setattr("argus_cortex.net.fetch", fake_fetch)
     with pytest.raises(AgeUnavailable):
         HttpAgeEstimator("http://curator.example:8101").read(b"x")
     monkeypatch.setenv("ARGUS_PLAIN_HTTP_KEY_HOSTS", "curator.example")

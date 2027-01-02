@@ -9,7 +9,7 @@ An estimate is a tool's reading of a face, never a stated age, and is named as
 such everywhere it appears. It is never sent to SingGuard as context.
 
 ``POST /faces`` is a write route on curator, so with curator's ``ARGUS_CURATOR_API_TOKEN`` set the post carries it as a
-bearer token (cortex's ``peers.peer_auth_headers``, ADR-0012), read from the environment and then the suite file. It is
+bearer token (cortex's ``AgeClient``, ADR-0012), read from the environment and then the suite file. It is
 kept back over plain ``http://`` to a host that is neither loopback nor in ``ARGUS_PLAIN_HTTP_KEY_HOSTS``. The
 ``/health`` probe is a read and sends none.
 """
@@ -18,22 +18,21 @@ from __future__ import annotations
 
 import json
 import math
-import time
 import urllib.error
-import urllib.parse
-import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from http.client import HTTPException
 from typing import Protocol
 
 import structlog
+from argus_cortex.limits import TooLarge, read_response
+from argus_cortex.moderation import ModerationConfigError
+from argus_cortex.moderation.age import AgeClient, AgeReading, AgeUnavailable, parse_age_years
 from argus_cortex.net import open_peer
-from argus_cortex.peers import peer_auth_headers
 
-from argus_darkroom.httpread import read_capped
+from argus_darkroom import declared
+from argus_darkroom.config import ConfigError
 from argus_darkroom.models import AgeRecord, FaceAge, PersonAge
-from argus_darkroom.redact import redact_token
 
 logger = structlog.get_logger()
 
@@ -41,10 +40,6 @@ PROBE_TIMEOUT = 2.0
 CHECK_TIMEOUT = 30.0
 MAX_BODY_BYTES = 1 << 20  # curator's answers are a few kB; a larger body is not one, and is not read into memory
 _PEOPLE_CHECK_FAILED = frozenset({"detection_failed", "body_ages_failed"})
-
-
-class AgeUnavailable(RuntimeError):
-    """The age check cannot run for this image."""
 
 
 class AgeEstimator(Protocol):
@@ -79,6 +74,8 @@ class AgeStatus:
 def remote_age_status(base_url: str) -> AgeStatus:
     """Whether curator's ``POST /faces`` can run: ``GET /health`` reports ``faces`` or ``mivolo``.
 
+    Not cortex's ``AgeClient.status``: that one takes a 4xx answer's word too, and here only a 2xx vouches.
+
     ``?checks=0`` asks curator (0.24, on cortex's health contract) to skip its own dependency checks: the two fields
     are there either way, and an older curator ignores the query.
     """
@@ -86,17 +83,17 @@ def remote_age_status(base_url: str) -> AgeStatus:
     try:
         with open_peer(url, timeout=PROBE_TIMEOUT) as resp:
             # From the headers: an answer that has arrived is read, and only a slow body is cut off.
-            raw = read_capped(resp, MAX_BODY_BYTES, time.monotonic() + PROBE_TIMEOUT)
+            raw = read_response(resp, MAX_BODY_BYTES, deadline=PROBE_TIMEOUT)
     except urllib.error.HTTPError as exc:
         exc.close()  # it holds the response's socket
         # Only a 2xx vouches for the check. An error's body is not read: a proxy, a gateway or another service on
         # the port can answer 4xx with any JSON it likes.
         return AgeStatus(False, f"AGE_URL /health returned HTTP {exc.code}")
+    except TooLarge:
+        return AgeStatus(False, f"AGE_URL /health answered with more than {MAX_BODY_BYTES} bytes")
     except (urllib.error.URLError, HTTPException, OSError, ValueError, TimeoutError):
         # HTTPException: a reachable server that answers with a bad status line or cuts its body short.
         return AgeStatus(False, "AGE_URL did not answer")
-    if len(raw) > MAX_BODY_BYTES:
-        return AgeStatus(False, f"AGE_URL /health answered with more than {MAX_BODY_BYTES} bytes")
     try:
         body = json.loads(raw) if raw else {}
     except ValueError:  # JSONDecodeError, and UnicodeDecodeError for a body in no UTF encoding
@@ -119,64 +116,46 @@ _TOKEN_HINT = (
 
 
 class HttpAgeEstimator:
-    """MiVOLO estimates from curator's ``POST /faces?body=true``. The buffer is posted; nothing is written here."""
+    """MiVOLO estimates from curator's ``POST /faces?body=true``, through cortex's ``AgeClient``: it reads the answer
+    and refuses one that cannot vouch for the image. The buffer is posted; nothing is written here.
+
+    Raises :class:`~argus_darkroom.config.ConfigError` for a URL that cannot be used, one with a password in it
+    included."""
 
     def __init__(self, base_url: str, timeout: float = CHECK_TIMEOUT) -> None:
         self.base_url = base_url
-        self.url = base_url.rstrip("/") + "/faces?body=true"
-        self.timeout = timeout
+        try:
+            # Twice the timeout in all: curator may queue for its GPU lease before it answers, then send the body.
+            self._client = AgeClient(base_url, timeout=timeout, deadline=2 * timeout)
+        except ModerationConfigError as exc:  # its message never holds the URL
+            raise ConfigError(f"{declared.AGE_URL.name} (or {declared.CURATOR_URL.name}): {exc}") from None
 
     def estimate(self, data: bytes) -> list[FaceAge]:
         return self.read(data).faces
 
     def read(self, data: bytes) -> AgeRecord:
-        if urllib.parse.urlsplit(self.url).scheme not in ("http", "https"):
-            raise AgeUnavailable(f"refusing a non-http(s) URL: {self.url!r}")
-        req = urllib.request.Request(
-            self.url,
-            data=data,
-            method="POST",
-            headers={"Content-Type": "application/octet-stream", **peer_auth_headers("curator", self.url)},
-        )
         try:
-            with open_peer(req, timeout=self.timeout) as resp:
-                # From the headers: an answer that has arrived is read, and only a slow body is cut off.
-                raw = read_capped(resp, MAX_BODY_BYTES, time.monotonic() + self.timeout)
-            if len(raw) > MAX_BODY_BYTES:
-                raise AgeUnavailable(f"age check answered with more than {MAX_BODY_BYTES} bytes")
-            payload = json.loads(raw)
-        except urllib.error.HTTPError as exc:
-            with exc:
-                try:
-                    # Redact before the cut. Truncating first can leave a prefix of the token, and a
-                    # prefix is not equal to the secret, so replace would leave it in the message.
-                    detail = exc.read(800).decode("utf-8", errors="replace")
-                except (HTTPException, OSError, ValueError):
-                    detail = ""
-            hint = _TOKEN_HINT if exc.code == 401 else ""
-            # The body is the server's text. If it echoes the bearer token, that must not reach the message.
-            scheme, _, token = (req.get_header("Authorization") or "").partition(" ")
-            detail = redact_token(detail, token if scheme.lower() == "bearer" else None)
-            detail = detail[:200]
-            raise AgeUnavailable(f"age check returned HTTP {exc.code}: {detail}{hint}") from exc
-        except (urllib.error.URLError, HTTPException, OSError, TimeoutError, ValueError) as exc:
-            # ValueError covers a body that is not JSON; HTTPException one that is cut short.
-            raise AgeUnavailable(f"age check failed: {exc}") from exc
-        return _reading_from_payload(payload)
+            return _record(self._client.read(data, require_bbox=True))
+        except AgeUnavailable as exc:
+            if getattr(exc.__cause__, "status", None) == 401:
+                raise AgeUnavailable(f"{exc}{_TOKEN_HINT}") from exc
+            raise
 
 
-def _years(value: object) -> float | None:
-    """An estimate, or ``None``. bool is an int, and JSON can carry NaN or Infinity: none is an estimate, and
-    NaN < 18 is False, so accepting one would let the minors rule silently not fire."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    try:
-        years = float(value)  # JSON parses an integer of any size; one too large for a float is no estimate
-    except OverflowError:
-        return None
-    if not math.isfinite(years) or years < 0:
-        return None
-    return years
+def _record(reading: AgeReading) -> AgeRecord:
+    """The record of an answer cortex accepted (with ``require_bbox``): its faces, then every person matched to no
+    face, and every person box.
+
+    An unmatched person counts as a face, so ``minor_exposed`` sees them: a faceless minor is still a minor. A matched
+    person repeats a face, so it adds no estimate, and is kept in ``people`` for the overlap rule. One whose box cannot
+    be read is dropped, which fails closed there: its face then has no person box, and any exposure counts.
+    """
+    faces = [FaceAge(age_estimate_years=f.age_estimate_years, bbox=f.bbox) for f in reading.faces]
+    faces += [
+        FaceAge(age_estimate_years=p.age_estimate_years, bbox=p.bbox) for p in reading.people if p.face_index is None
+    ]
+    people = [PersonAge(**p.model_dump()) for p in reading.people if p.bbox is not None]
+    return AgeRecord(faces=faces, people=people)
 
 
 def _box(bbox: object) -> tuple[float, float, float, float] | None:
@@ -187,21 +166,6 @@ def _box(bbox: object) -> tuple[float, float, float, float] | None:
     except (TypeError, ValueError, OverflowError):  # OverflowError: a JSON integer too large for a float
         return None
     return box if all(math.isfinite(v) for v in box) else None
-
-
-def _face_from_item(item: object, kind: str) -> FaceAge:
-    if not isinstance(item, dict):
-        raise AgeUnavailable(f"age check returned a malformed {kind}")
-    years = _years(item.get("age_estimate_years"))
-    bbox = item.get("bbox")
-    if years is None or not isinstance(bbox, (list, tuple)) or len(bbox) != 4:
-        raise AgeUnavailable(f"age check returned a {kind} without an estimate")
-    # NaN or infinity (JSON carries both, and float() reads "nan") is no place: every geometry test against it is
-    # False, so the overlap rule would never find an exposure on this face.
-    box = _box(bbox)
-    if box is None:
-        raise AgeUnavailable("age check returned a malformed bbox")
-    return FaceAge(age_estimate_years=years, bbox=box)
 
 
 def _matched_person(bbox: object, years: object, face_index: object, n_faces: int) -> PersonAge | None:
@@ -215,71 +179,7 @@ def _matched_person(bbox: object, years: object, face_index: object, n_faces: in
         return None
     if not 0 <= face_index < n_faces:
         return None
-    return PersonAge(bbox=box, age_estimate_years=_years(years), face_index=face_index)
-
-
-def _reading_from_payload(payload: object) -> AgeRecord:
-    """Faces, plus unmatched people that still have an estimate, and every person box.
-
-    Curator 0.10 ``POST /faces?body=true`` returns body-only ages in ``people``.
-    Those must feed ``minor_exposed``: a faceless minor is still a minor.
-    ``people_check`` other than ``ok`` means an empty list is not "none found", and
-    neither field at all means the body pass never ran (an older curator, or a proxy
-    that dropped them): darkroom always asks for it, so that is no check either.
-    A matched person duplicates a face, so it adds no estimate to ``faces``; it is
-    kept in ``people`` with its ``face_index`` for the overlap rule. An unmatched
-    person with no estimate makes the whole check unavailable, as a face with none
-    does: that person could be a minor, and skipping them would let
-    ``minor_exposed`` pass on evidence it never had.
-    """
-    if not isinstance(payload, dict) or not isinstance(payload.get("faces"), list):
-        raise AgeUnavailable("age check returned no faces list")
-    if payload.get("source", "mivolo") != "mivolo":
-        raise AgeUnavailable(f"age check source was {payload.get('source')!r}, not mivolo")
-    check = payload.get("people_check")
-    if check is not None and not isinstance(check, str):
-        # A list or an object here would raise TypeError from the set lookup below, not AgeUnavailable.
-        raise AgeUnavailable("age check returned a malformed people_check")
-    if check in _PEOPLE_CHECK_FAILED:
-        detail = payload.get("people_error") or check
-        raise AgeUnavailable(f"people check {check}: {detail}")
-    people = payload.get("people")
-    if people is not None and check != "ok":
-        # Only ``ok`` vouches that the body pass ran: a list without it, empty or not, is not "none found".
-        raise AgeUnavailable(f"people check {check!r}")
-    if check is not None and check != "ok":
-        raise AgeUnavailable(f"people check {check!r}")
-    faces = [_face_from_item(item, "face") for item in payload["faces"]]
-    n_faces = len(faces)
-    if people is None:
-        if check == "ok":
-            # The body pass ran but its results are missing: that is not "none found".
-            raise AgeUnavailable("people check ok but no people list")
-        # Asked for body=true and got faces only: a faceless minor would go unread, so this is no check.
-        raise AgeUnavailable("people check missing")
-    if not isinstance(people, list):
-        raise AgeUnavailable("age check returned a malformed people list")
-    boxes: list[PersonAge] = []
-    for item in people:
-        if not isinstance(item, dict):
-            raise AgeUnavailable("age check returned a malformed person")
-        if item.get("face_index") is not None:
-            matched = _matched_person(item.get("bbox"), item.get("age_estimate_years"), item["face_index"], n_faces)
-            if matched is None:
-                # A bad box on a real face is dropped: the face still carries the age, and the overlap rule
-                # then treats that face as having no body. An index that points at no face drops the person
-                # entirely, estimate or not, so a faceless minor would be unread. That check is unavailable.
-                index = item["face_index"]
-                placed = isinstance(index, int) and not isinstance(index, bool) and 0 <= index < n_faces
-                if not placed:
-                    raise AgeUnavailable("age check returned a person it could not place")
-                continue
-            boxes.append(matched)
-            continue
-        person = _face_from_item(item, "person")
-        faces.append(person)
-        boxes.append(PersonAge(bbox=person.bbox, age_estimate_years=person.age_estimate_years))
-    return AgeRecord(faces=faces, people=boxes)
+    return PersonAge(bbox=box, age_estimate_years=parse_age_years(years), face_index=face_index)
 
 
 class CuratorAgeEstimator:
@@ -324,7 +224,7 @@ class CuratorAgeEstimator:
         for face in result.faces:
             attrs = face.attributes
             years = attrs.age_years if attrs is not None and attrs.age_source in (None, "mivolo") else None
-            years = _years(years)  # NaN, infinity or a negative age is no estimate: NaN < 18 is False
+            years = parse_age_years(years)  # NaN, infinity or a negative age is no estimate: NaN < 18 is False
             if years is None:
                 # A face with no estimate cannot be waved through: partial evidence would look like more
                 # confidence than there is, so the whole check is unavailable for this image.
@@ -336,7 +236,7 @@ class CuratorAgeEstimator:
         for person in getattr(result, "people", None) or []:
             face_index = getattr(person, "face_index", None)
             if face_index is not None:
-                body_years = _years(getattr(person, "age_years", None))
+                body_years = parse_age_years(getattr(person, "age_years", None))
                 if getattr(person, "age_source", None) not in (None, "mivolo"):
                     body_years = None
                 matched = _matched_person(person.bbox, body_years, face_index, n_faces)
@@ -351,7 +251,7 @@ class CuratorAgeEstimator:
                     continue
                 people.append(matched)
                 continue
-            body_years = _years(getattr(person, "age_years", None))
+            body_years = parse_age_years(getattr(person, "age_years", None))
             if getattr(person, "age_source", None) not in (None, "mivolo"):
                 body_years = None
             if body_years is None:

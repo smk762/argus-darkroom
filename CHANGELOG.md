@@ -27,6 +27,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fails the pose input, or is noted on the pose check, instead of being read in part.
 - The docs and `.env.example` name argus-retina (`:8134`) as the SingGuard server. A URL you have already set is not
   affected.
+- Requires argus-cortex 0.28 (`>=0.28.0,<0.29`) and, for the `age` extra, argus-curator 0.30. The age check's HTTP client,
+  the capped reads and the `X-Argus-Priority` parsing are now cortex's, in place of local copies.
+- An age answer that does not name its estimator (`source`) no longer counts as MiVOLO's: the age check is unavailable
+  for that image.
+- An age URL with a user name or password in it stops the start with a configuration error. Curator's token belongs in
+  `ARGUS_CURATOR_API_TOKEN`.
 
 ## [0.6.0] - 2026-12-27
 

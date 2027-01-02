@@ -248,7 +248,7 @@ by every Argus service on the host (see [Shared settings](#shared-settings-the-s
 | `DEFAULT_CHECKPOINT` | `sdxl` | The checkpoint a form starts on: an exact name, or a folder under `checkpoints/` for the first model in it. When nothing matches, `/models` reports null. |
 | `WORKFLOW` | | A template file, used for every checkpoint, or a directory of them chosen per request (see [Workflow templates](#workflow-templates)). The image defaults to `/app/examples/workflows`. |
 | `CORS_ORIGINS` | `localhost` and `127.0.0.1` on ports 3000 and 3097 | May read and write. `*` allows reads only. Compose defaults to port 3000 only. |
-| `TRUSTED_HOSTS` | | DNS names callers reach darkroom by, comma separated, without a port. IP addresses, `localhost` and `host.docker.internal` always work; any other name gets a 403, reads included. |
+| `TRUSTED_HOSTS` | | DNS names callers reach darkroom by, comma separated, without a port. IP addresses, `localhost` and `host.docker.internal` always work; any other name gets a 403, reads included. A page served from darkroom's own address under a listed name may also write, so list only names you control. |
 | `DEVMODE` | off | Adds `POST /purge` and `POST /purge/{id}`. |
 | `READ_ONLY` | off | Answers 403 to every write from every origin: `POST /preflight`, `POST /generate/stream`, `POST /depth/{id}`, `DELETE /record/{id}` and both purges. Records, images and depth maps stay readable. |
 
@@ -267,7 +267,7 @@ Each backend URL is found with argus-cortex's `peers`: darkroom's own variable f
 | Curator (age check) | `ARGUS_DARKROOM_AGE_URL` | `ARGUS_CURATOR_URL`, as a fallback only |
 
 `POST /faces` is a write route on curator, so the age check sends curator's service token, the suite-wide
-`ARGUS_CURATOR_API_TOKEN` (argus-cortex ADR-0012, through `peers.peer_auth_headers`). With curator's token set, a
+`ARGUS_CURATOR_API_TOKEN` (argus-cortex ADR-0012, through `moderation.age.AgeClient`). With curator's token set, a
 post without it is refused (401) and that image's age check is skipped (logged as `age.failed`, naming the variable).
 The token is never sent over plain `http://` to a host that is neither loopback nor in `ARGUS_PLAIN_HTTP_KEY_HOSTS`
 (comma separated `host` or `host:port`): list `host.docker.internal` for a curator on the compose host, or use https.
@@ -404,7 +404,8 @@ silent fall back to the unexpanded prompt.
 | `POST /purge` | `{"confirm": "purge"}`; only with `DEVMODE` |
 | `POST /purge/{id}` | the same body: deletes one record and its image; only with `DEVMODE` |
 
-Writes are refused from origins that are not in `CORS_ORIGINS`.
+Writes are refused from origins that are not in `CORS_ORIGINS`, except a page served from darkroom's own address under
+`localhost`, an IP address or a name in `TRUSTED_HOSTS`.
 
 Every request, reads included, is answered with 403 `{"detail": "untrusted Host"}` when its `Host` is a DNS name that is
 not in `TRUSTED_HOSTS`. Without that, a web page could point a name of its own at your machine and read your images. A
