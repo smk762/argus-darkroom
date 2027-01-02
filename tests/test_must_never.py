@@ -13,6 +13,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import pytest
 from rig import EXAMPLES, Rig
 from test_img2img import FakeAge, init
 
@@ -158,13 +159,19 @@ def test_puppets_replies_are_read_with_cortexs_wire_models() -> None:
 
 
 def _direct_url_openers(tree: ast.AST) -> list[str]:
-    """Return AST descriptions of direct URL/socket opener imports or references outside argus_cortex."""
+    """Return AST descriptions of direct URL/socket opener imports or references outside argus_cortex.
+
+    Any mention of ``__import__`` or ``import_module`` counts, whatever module it names: the name may be computed, so
+    the source alone cannot show that it is not one of the banned ones."""
     banned_modules = {"urllib3", "socket", "requests", "httpx", "aiohttp", "httplib2", "pycurl", "ssl"}
     banned_urllib = {"urlopen", "build_opener", "OpenerDirector", "install_opener", "URLopener", "FancyURLopener"}
     banned_asyncio = {"open_connection", "create_connection"}
     banned_attrs = banned_urllib | {"HTTPConnection", "HTTPSConnection"} | banned_asyncio
+    dynamic_importers = {"__import__", "import_module"}
     hits: list[str] = []
     for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            hits += [f"dynamic import {a.name}" for a in node.names if a.name in dynamic_importers]
         if isinstance(node, ast.Import):
             for alias in node.names:
                 root = alias.name.split(".", 1)[0]
@@ -188,21 +195,10 @@ def _direct_url_openers(tree: ast.AST) -> list[str]:
                         hits.append(f"from asyncio import {alias.name}")
         elif isinstance(node, ast.Attribute) and node.attr in banned_attrs:
             hits.append(f".{node.attr}")
-        elif (
-            isinstance(node, ast.Call)
-            and node.args
-            and isinstance(node.args[0], ast.Constant)
-            and isinstance(node.args[0].value, str)
-        ):
-            func = node.func
-            is_dyn_import = (isinstance(func, ast.Name) and func.id == "__import__") or (
-                isinstance(func, ast.Attribute) and func.attr == "import_module"
-            )
-            if is_dyn_import:
-                mod = node.args[0].value
-                root = mod.split(".", 1)[0]
-                if root in banned_modules or mod in {"http.client", "urllib.request"}:
-                    hits.append(f"dynamic import {mod}")
+        elif isinstance(node, ast.Attribute) and node.attr in dynamic_importers:
+            hits.append(f"dynamic import .{node.attr}")
+        elif isinstance(node, ast.Name) and node.id in dynamic_importers:
+            hits.append(f"dynamic import {node.id}")
     return hits
 
 
@@ -237,6 +233,24 @@ def test_backends_are_called_through_cortexs_openers() -> None:
         "__import__('http.client')",
     ):
         assert _direct_url_openers(ast.parse(bypass)), bypass
+
+
+@pytest.mark.parametrize(
+    "bypass",
+    [
+        "import importlib\nimportlib.import_module(name)",
+        "import importlib\nimportlib.import_module(name=name)",
+        "__import__('url' + 'lib.request')",
+        "import importlib\nimportlib.__import__('socket')",
+        "import builtins\nbuiltins.__import__(name)",
+        "from importlib import import_module\nimport_module('socket')",
+        "from importlib import import_module as load\nload(name)",
+        "import importlib\nload = importlib.import_module",
+    ],
+)
+def test_a_dynamic_import_is_flagged_whatever_it_names(bypass: str) -> None:
+    """A module name computed at runtime cannot be checked, so the dynamic import itself is the violation."""
+    assert _direct_url_openers(ast.parse(bypass))
 
 
 def test_a_backend_that_redirects_is_not_followed() -> None:
