@@ -702,7 +702,10 @@ def create_app(engine: Engine | None = None, settings: Settings | None = None) -
         path = engine.store.image_path(found.id)
         if found.image is None or found.image.path is None or found.removed_at is not None or not path.is_file():
             raise HTTPException(409, "this record has no stored image")
-        data = path.read_bytes()
+        try:
+            data = path.read_bytes()
+        except FileNotFoundError as exc:
+            raise HTTPException(409, "this record has no stored image") from exc
         if sha256_hex(data) != found.image.sha256:
             raise HTTPException(409, "the stored image does not match its record")
         return data

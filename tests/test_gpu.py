@@ -517,6 +517,7 @@ def test_an_unreachable_broker_does_not_stop_the_server_starting(rig, monkeypatc
         "http://127.0.0.1:8188#",
         "http://127.0.0.1:8134",
         "https://127.0.0.1:8188",
+        "http://[::1",
     ],
 )
 def test_a_broker_lease_to_an_unlisted_or_malformed_host_is_refused_and_not_persisted(rig, bad_url) -> None:

@@ -94,6 +94,24 @@ def test_get_without_a_depth_map_is_a_404(rig) -> None:
     assert c.get(f"/record/{record['id']}").json()["depth"] is None
 
 
+def test_post_depth_returns_409_when_image_is_removed_mid_read(rig, monkeypatch) -> None:
+    """Removing the stored image between is_file() and read_bytes() must return 409, not 500."""
+    c = client(rig)
+    record = generate(c)
+    image_path = rig.out / f"{record['id']}.png"
+    real_read_bytes = Path.read_bytes
+
+    def vanishing_read_bytes(self: Path) -> bytes:
+        if self == image_path:
+            self.unlink(missing_ok=True)
+        return real_read_bytes(self)
+
+    monkeypatch.setattr(Path, "read_bytes", vanishing_read_bytes)
+    r = c.post(f"/depth/{record['id']}")
+    assert r.status_code == 409
+    assert "no stored image" in r.json()["detail"]
+
+
 @pytest.mark.parametrize("bad", ["0" * 32, "nope", "A" * 32, "..%2f..%2fetc%2fpasswd"])
 def test_an_unknown_record_is_a_404(rig, bad) -> None:
     c = client(rig)

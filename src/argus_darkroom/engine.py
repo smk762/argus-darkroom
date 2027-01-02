@@ -536,7 +536,10 @@ class Engine:
         an explicitly allowed ComfyUI host."""
         from urllib.parse import urlsplit
 
-        parts = urlsplit(base_url)
+        try:
+            parts = urlsplit(base_url)
+        except ValueError:
+            return False
         if (
             "?" in base_url
             or "#" in base_url
@@ -911,6 +914,9 @@ class Engine:
             )
         except PoseUnavailable as exc:
             return PoseAdherenceRecord(error=_scrub(str(exc))[:_REASON_MAX], target_people=len(control.people))
+        except Exception as exc:
+            logger.warning("pose_adherence.failed", error=_scrub(str(exc))[:_REASON_MAX])
+            return PoseAdherenceRecord(error=_scrub(str(exc))[:_REASON_MAX], target_people=len(control.people))
 
     # -- the whole flow ---------------------------------------------------------------------------------
 
@@ -1145,9 +1151,17 @@ class Engine:
         return record
 
     def _release(self, record: GenerationRecord, data: bytes) -> GenerationRecord:
-        """Write a passed or review image and its record. If the record cannot be saved the image goes too."""
+        """Write a passed or review image and its record. If the record cannot be saved the image goes too; if the
+        image cannot be written, a ``failed`` record is saved instead so the attempt is still recorded."""
         assert record.image is not None
-        record.image.path = self.store.write_image(record.id, data)
+        try:
+            record.image.path = self.store.write_image(record.id, data)
+        except OSError as exc:
+            logger.warning("store.write_image_failed", record_id=record.id, error=str(exc))
+            record.outcome = "failed"
+            record.outcome_reason = _scrub(f"could not store image: {exc}")[:_REASON_MAX]
+            self.store.save(record)
+            return record
         try:
             self.store.save(record)
         except Exception:
