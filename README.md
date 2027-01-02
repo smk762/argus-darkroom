@@ -253,7 +253,10 @@ by every Argus service on the host (see [Shared settings](#shared-settings-the-s
 | `READ_ONLY` | off | Answers 403 to every write from every origin: `POST /preflight`, `POST /generate/stream`, `POST /depth/{id}`, `DELETE /record/{id}` and both purges. Records, images and depth maps stay readable. |
 
 `ALLOW_NSFW`, `DEVMODE` and `READ_ONLY` accept `1`/`true`/`yes`/`on`. A mistyped value is a configuration error that stops the start, never read as off.
-Under compose, `READ_ONLY` comes from `.env`, else the suite file. `ALLOW_NSFW` and `DEVMODE` come from `.env` only: compose passes `0` when they are unset, which wins over the suite file.
+
+Under compose, `READ_ONLY` comes from `.env`, else the suite file. A `.env` copied from `.env.example` in 0.5.0 or earlier has `READ_ONLY=0`, which wins over the suite file: remove that line or leave its value blank to let the suite file decide.
+
+`ALLOW_NSFW`, `DEVMODE`, `MINOR_EXPOSED`, `THINKING` and `CORS_ORIGINS` come from `.env` only under compose: it passes a default when they are unset, and that wins over the suite file.
 
 ### Shared settings (the suite file)
 
