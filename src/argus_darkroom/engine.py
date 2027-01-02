@@ -914,6 +914,9 @@ class Engine:
             )
         except PoseUnavailable as exc:
             return PoseAdherenceRecord(error=_scrub(str(exc))[:_REASON_MAX], target_people=len(control.people))
+        except Exception as exc:
+            logger.warning("pose_adherence.failed", error=_scrub(str(exc))[:_REASON_MAX])
+            return PoseAdherenceRecord(error=_scrub(str(exc))[:_REASON_MAX], target_people=len(control.people))
 
     # -- the whole flow ---------------------------------------------------------------------------------
 

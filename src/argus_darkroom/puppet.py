@@ -112,15 +112,18 @@ class PuppetClient:
                 f"argus-puppet read an image of {answer.width}x{answer.height}, not the {size[0]}x{size[1]} it was sent"
             )
         found = answer.estimator
-        return PoseRead(
-            people=tuple(PosePerson(keypoints=p.keypoints, primary=p.primary) for p in answer.people),
-            estimator=PoseEstimatorRef(
-                package_version=found.package_version,
-                wire_version=answer.puppet_version,
-                detector=ModelRef(name=found.detector.name, sha256=found.detector.sha256),
-                pose=ModelRef(name=found.pose.name, sha256=found.pose.sha256),
-            ),
-        )
+        try:
+            return PoseRead(
+                people=tuple(PosePerson(keypoints=p.keypoints, primary=p.primary) for p in answer.people),
+                estimator=PoseEstimatorRef(
+                    package_version=found.package_version,
+                    wire_version=answer.puppet_version,
+                    detector=ModelRef(name=found.detector.name, sha256=found.detector.sha256),
+                    pose=ModelRef(name=found.pose.name, sha256=found.pose.sha256),
+                ),
+            )
+        except ValueError as exc:
+            raise PoseUnavailable("argus-puppet's answer to /pose is not a pose result") from exc
 
     def draw(
         self,
@@ -196,4 +199,7 @@ class PuppetClient:
                 "argus-puppet's answer to /adherence is not a pose adherence for the people it was sent"
             )
         # The record keeps the fields it has always had; the rest of the answer is dropped.
-        return PoseAdherenceRecord(**answer.model_dump(exclude={"estimator"}), estimator=found.estimator)
+        try:
+            return PoseAdherenceRecord(**answer.model_dump(exclude={"estimator"}), estimator=found.estimator)
+        except ValueError as exc:
+            raise PoseUnavailable("argus-puppet's answer to /adherence is not a pose adherence") from exc
