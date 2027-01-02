@@ -605,7 +605,7 @@ class Engine:
                 except ValueError as exc:
                     raise GenerationError(f"the GPU broker named an unusable ComfyUI URL: {exc}") from exc
                 self._comfyui_at[key] = client
-                self._save_comfyui_node(key)
+            self._save_comfyui_node(key)  # on every lease: an earlier save may have failed, or its entry been lost
         return client
 
     def _save_comfyui_node(self, base_url: str) -> None:

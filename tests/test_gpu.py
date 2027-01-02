@@ -545,3 +545,49 @@ def test_a_broker_lease_to_an_explicitly_allowed_host_is_accepted(tmp_path, sing
         assert "allowlist" not in (record.outcome_reason or "")
         assert other.url in engine._comfyui_at
         assert RecordStore(rig.out).comfyui_nodes() == [other.url]
+
+
+def test_failed_broker_node_save_is_retried_on_next_lease(tmp_path, singguard, nudenet, monkeypatch) -> None:
+    """If saving a broker ComfyUI node fails once, a later lease retries saving it so a restart purge reaches it."""
+    with FakeComfyUI() as comfyui, FakeComfyUI() as other:
+        rig = Rig(tmp_path, singguard, comfyui, nudenet, devmode=True)
+        rig.settings = replace(rig.settings, comfyui_allowed_hosts=(other.url,))
+        engine = rig.engine(gpu_coordinator=Recording(base_url=other.url))
+        real_add = engine.store.add_comfyui_node
+        attempts = 0
+
+        def fail_once(url: str) -> None:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise OSError("transient disk error")
+            real_add(url)
+
+        monkeypatch.setattr(engine.store, "add_comfyui_node", fail_once)
+        rig.generate(engine)
+        assert RecordStore(rig.out).comfyui_nodes() == []
+        rig.generate(engine)
+        assert RecordStore(rig.out).comfyui_nodes() == [other.url]
+        other.history["left"] = {"prompt": [1, "left", {}, {"client_id": CLIENT_PREFIX + "x"}, []]}
+        assert _purge(rig)["comfyui_history"] == 1
+        assert other.history == {}
+
+
+@pytest.mark.parametrize("configured", [True, False], ids=["configured", "other"])
+def test_a_lost_node_entry_is_saved_again_on_the_next_lease(tmp_path, singguard, nudenet, configured) -> None:
+    """The list can lose a node while the server runs (the output root cleared, another process's write). The next
+    lease puts it back, so a purge after a restart on another setting still clears that node."""
+    with FakeComfyUI() as first, FakeComfyUI() as second, FakeComfyUI() as later:
+        rig = Rig(tmp_path, singguard, first, nudenet, devmode=True)
+        rig.settings = replace(rig.settings, comfyui_allowed_hosts=(second.url,))
+        used = first if configured else second
+        engine = rig.engine(gpu_coordinator=Recording(base_url=used.url))
+        rig.generate(engine)
+        (rig.out / NODES_FILE).unlink()
+        rig.generate(engine)
+        assert RecordStore(rig.out).comfyui_nodes() == [used.url]
+        used.history.clear()
+        used.history["left"] = {"prompt": [1, "left", {}, {"client_id": CLIENT_PREFIX + "x"}, []]}
+        rig.comfyui, rig.settings = later, replace(rig.settings, comfyui_url=later.url)
+        assert _purge(rig)["comfyui_history"] == 1
+        assert used.history == {}
