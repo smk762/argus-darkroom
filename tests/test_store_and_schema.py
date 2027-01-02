@@ -185,31 +185,46 @@ def test_store_uses_cortex_write_atomic() -> None:
     assert store_mod.write_atomic is write_atomic
 
 
-def test_concurrent_add_comfyui_node_does_not_lose_updates(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("shared_instance", [True, False])
+def test_concurrent_add_comfyui_node_keeps_every_node(tmp_path, monkeypatch, shared_instance: bool) -> None:
+    """Concurrent add_comfyui_node calls must not lose a URL to an unsynchronised read-modify-write."""
     import threading
+
+    from argus_cortex.fs import write_atomic
 
     from argus_darkroom import store as store_mod
 
-    store = RecordStore(tmp_path)
-    entered = threading.Event()
-    proceed = threading.Event()
-    real_write = store_mod.write_atomic
-    calls = 0
+    store1 = RecordStore(tmp_path)
+    store2 = store1 if shared_instance else RecordStore(tmp_path)
+    first_in_write = threading.Event()
+    second_entered = threading.Event()
+    errors: list[BaseException] = []
 
-    def slow_write(path, data, **kw):
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            entered.set()
-            proceed.wait(0.2)
-        return real_write(path, data, **kw)
+    def slow_write_atomic(path, data, **kw):
+        if getattr(path, "name", None) == store_mod.NODES_FILE:
+            if not first_in_write.is_set():
+                first_in_write.set()
+                # Give the second caller a window to race on the read-modify-write if unlocked.
+                second_entered.wait(timeout=0.2)
+            else:
+                second_entered.set()
+        return write_atomic(path, data, **kw)
 
-    monkeypatch.setattr(store_mod, "write_atomic", slow_write)
-    t1 = threading.Thread(target=store.add_comfyui_node, args=("http://127.0.0.1:8188",))
-    t2 = threading.Thread(target=store.add_comfyui_node, args=("http://127.0.0.1:8189",))
+    monkeypatch.setattr(store_mod, "write_atomic", slow_write_atomic)
+
+    def add(s: RecordStore, url: str) -> None:
+        try:
+            s.add_comfyui_node(url)
+        except BaseException as exc:
+            errors.append(exc)
+
+    t1 = threading.Thread(target=add, args=(store1, "http://node-1:8188"))
+    t2 = threading.Thread(target=add, args=(store2, "http://node-2:8188"))
     t1.start()
-    assert entered.wait(2)
+    assert first_in_write.wait(timeout=2.0)
     t2.start()
-    t1.join(5)
-    t2.join(5)
-    assert set(store.comfyui_nodes()) == {"http://127.0.0.1:8188", "http://127.0.0.1:8189"}
+    t1.join(timeout=5.0)
+    t2.join(timeout=5.0)
+
+    assert errors == []
+    assert set(RecordStore(tmp_path).comfyui_nodes()) == {"http://node-1:8188", "http://node-2:8188"}

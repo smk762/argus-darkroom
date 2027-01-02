@@ -7,6 +7,7 @@ joined into a path as given, so a crafted id cannot leave the root.
 
 from __future__ import annotations
 
+import fcntl
 import json
 import re
 import threading
@@ -24,6 +25,7 @@ from argus_darkroom.models import GenerationRecord, Outcome
 _ID = re.compile(r"[0-9a-f]{32}")
 DEPTH_SUFFIX = ".depth.png"
 NODES_FILE = "comfyui-nodes.json"  # not a record id, so no record route or purge ever takes it for a record
+NODES_LOCK_FILE = "comfyui-nodes.lock"
 
 
 def new_id() -> str:
@@ -95,14 +97,18 @@ class RecordStore:
 
     def add_comfyui_node(self, base_url: str) -> None:
         """Remember *base_url*, so a purge after a restart still reaches it."""
-        with self._nodes_lock:
-            nodes = self.comfyui_nodes()
-            if base_url not in nodes:
-                write_atomic(
-                    self.root / NODES_FILE,
-                    json.dumps([*nodes, base_url]).encode("utf-8"),
-                    tmp_prefix="nodes.",
-                )
+        with self._nodes_lock, (self.root / NODES_LOCK_FILE).open("a+", encoding="utf-8") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            try:
+                nodes = self.comfyui_nodes()
+                if base_url not in nodes:
+                    write_atomic(
+                        self.root / NODES_FILE,
+                        json.dumps([*nodes, base_url]).encode("utf-8"),
+                        tmp_prefix="nodes.",
+                    )
+            finally:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
     def exists(self, record_id: str) -> bool:
         """Whether *record_id* has a record file, readable or not."""
