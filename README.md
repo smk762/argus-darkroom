@@ -254,6 +254,10 @@ by every Argus service on the host (see [Shared settings](#shared-settings-the-s
 
 `ALLOW_NSFW`, `DEVMODE` and `READ_ONLY` accept `1`/`true`/`yes`/`on`. A mistyped value is a configuration error that stops the start, never read as off.
 
+Under compose, `READ_ONLY` comes from `.env`, else the suite file. A `.env` copied from `.env.example` in 0.5.0 or earlier has `READ_ONLY=0`, which wins over the suite file: remove that line or leave its value blank to let the suite file decide.
+
+`ALLOW_NSFW`, `DEVMODE`, `MINOR_EXPOSED`, `THINKING` and `CORS_ORIGINS` come from `.env` only under compose: it passes a default when they are unset, and that wins over the suite file.
+
 ### Shared settings (the suite file)
 
 Each backend URL is found with argus-cortex's `peers`: darkroom's own variable first, then the suite-wide one.
