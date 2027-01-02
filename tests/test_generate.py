@@ -620,6 +620,22 @@ def test_a_listener_that_raises_does_not_cost_the_record(rig) -> None:
     assert eng.store.load(record.id) == record
 
 
+def test_a_failed_image_write_still_saves_a_failed_record(rig, monkeypatch) -> None:
+    """If writing the released image raises OSError, a failed record is saved instead of losing the attempt."""
+    eng = rig.engine()
+
+    def disk_full(record_id: str, data: bytes) -> str:
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(eng.store, "write_image", disk_full)
+    record = rig.generate(eng)
+    assert record.outcome == "failed"
+    assert "could not store image" in (record.outcome_reason or "")
+    assert record.image is not None and record.image.path is None
+    assert not eng.store.image_path(record.id).exists()
+    assert eng.store.load(record.id) == record
+
+
 def test_the_record_keeps_each_loras_trigger_words(rig) -> None:
     """So a form can be refilled from a record and rebuild the same final prompt."""
     record = rig.generate(rig.engine())
