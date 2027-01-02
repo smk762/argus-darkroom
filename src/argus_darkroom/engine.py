@@ -536,7 +536,10 @@ class Engine:
         an explicitly allowed ComfyUI host."""
         from urllib.parse import urlsplit
 
-        parts = urlsplit(base_url)
+        try:
+            parts = urlsplit(base_url)
+        except ValueError:
+            return False
         if (
             "?" in base_url
             or "#" in base_url
